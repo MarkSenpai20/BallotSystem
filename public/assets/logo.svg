@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Ballot system logo">
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0b3d91"/>
+  <path d="M16 30h32v18a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4V30Z" fill="#ffc629"/>
+  <path d="M13 26h38a2 2 0 0 1 2 2v4H11v-4a2 2 0 0 1 2-2Z" fill="#ffffff"/>
+  <rect x="27" y="30" width="10" height="6" rx="2" fill="#0b3d91"/>
+  <path d="M22 10h20a2 2 0 0 1 2 2v13H20V12a2 2 0 0 1 2-2Z" fill="#ffffff"/>
+  <path d="m26 18.5 3.6 3.6L38 13.6" fill="none" stroke="#0b3d91" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

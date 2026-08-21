@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<title>Voting System — Sign in</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/auth.css">
+</head>
+<body class="auth-body">
+
+<div class="auth-shell">
+
+  <!-- 60% — the dominant blue field -->
+  <aside class="brand-panel">
+    <div class="brand-inner">
+      <div class="brand-mark">
+        <img id="brand-logo" src="/assets/logo.svg" alt="">
+      </div>
+      <h1 id="brand-title">STI Voting System</h1>
+      <p id="brand-subtitle" class="brand-sub">Student Council Elections</p>
+
+      <ul class="brand-points">
+        <li><span aria-hidden="true">🔒</span><div><strong>One student, one ballot.</strong> Duplicate accounts and double votes are blocked at the database level.</div></li>
+        <li><span aria-hidden="true">↻</span><div><strong>Refresh-safe.</strong> Close the tab by accident and your ballot is exactly where you left it.</div></li>
+        <li><span aria-hidden="true">✈</span><div><strong>Fully offline.</strong> Nothing here needs the internet — only this room's network.</div></li>
+      </ul>
+
+      <div class="brand-state" id="brand-state" hidden>
+        <span class="badge dot" id="brand-state-badge">Ballot closed</span>
+      </div>
+    </div>
+    <p class="brand-foot">Administrator? <a href="/admin">Open the admin console →</a></p>
+  </aside>
+
+  <!-- 30% — the neutral reading/entry surface -->
+  <main class="auth-panel">
+    <div class="auth-card card">
+
+      <div class="auth-head">
+        <div class="tabs" role="tablist" aria-label="Sign in or register">
+          <button class="tab active" id="tab-login" role="tab" aria-selected="true" aria-controls="panel-login" type="button">Sign in</button>
+          <button class="tab" id="tab-register" role="tab" aria-selected="false" aria-controls="panel-register" type="button">Register</button>
+          <span class="tab-slider" aria-hidden="true"></span>
+        </div>
+        <button class="btn ghost icon theme-toggle" id="theme-toggle" type="button" aria-label="Switch theme" title="Switch between light and dark">
+          <span class="theme-icon">◐</span>
+        </button>
+      </div>
+
+      <!-- ------------------------------ Sign in ------------------------------ -->
+      <form id="panel-login" class="auth-form" role="tabpanel" aria-labelledby="tab-login" novalidate>
+        <h2 class="form-title">Welcome back</h2>
+        <p class="muted form-lede">Sign in with the student ID number you registered with.</p>
+
+        <div class="field">
+          <label for="login-id">Student ID number</label>
+          <input class="input" id="login-id" name="studentNo" autocomplete="username" inputmode="text"
+                 placeholder="e.g. 2025-0001" required data-autofocus>
+          <p class="field-error" data-error-for="student_no"></p>
+        </div>
+
+        <div class="field">
+          <label for="login-password">Password</label>
+          <div class="password-wrap">
+            <input class="input" id="login-password" name="password" type="password" autocomplete="current-password" required>
+            <button type="button" class="reveal" data-reveal="login-password" aria-label="Show password">👁</button>
+          </div>
+          <p class="field-error" data-error-for="password"></p>
+        </div>
+
+        <p class="field-error form-error" data-error-for="form"></p>
+
+        <button class="btn primary lg block" type="submit" id="login-submit">
+          <span class="label">Sign in to vote</span>
+        </button>
+
+        <p class="switch-line">New here? <button type="button" class="linkish" data-goto="register">Create an account</button></p>
+      </form>
+
+      <!-- ------------------------------ Register ----------------------------- -->
+      <form id="panel-register" class="auth-form hidden" role="tabpanel" aria-labelledby="tab-register" novalidate>
+        <h2 class="form-title">Create your account</h2>
+        <p class="muted form-lede">Your school email must match an accepted format. One account per student ID.</p>
+
+        <div class="field">
+          <label for="reg-name">Full name</label>
+          <input class="input" id="reg-name" name="fullName" autocomplete="name" placeholder="Juan Dela Cruz" required>
+          <p class="field-error" data-error-for="full_name"></p>
+        </div>
+
+        <div class="field">
+          <label for="reg-id">Student ID number</label>
+          <input class="input" id="reg-id" name="studentNo" autocomplete="username" placeholder="2025-0001" required>
+          <p class="field-error" data-error-for="student_no"></p>
+        </div>
+
+        <div class="field">
+          <label for="reg-email">School email</label>
+          <input class="input" id="reg-email" name="email" type="email" autocomplete="email"
+                 placeholder="cruz.362890@laoag.sti.edu.ph" required>
+          <p class="field-hint" id="email-format-hint"></p>
+          <p class="field-error" data-error-for="email"></p>
+        </div>
+
+        <div class="field">
+          <label for="reg-password">Password</label>
+          <div class="password-wrap">
+            <input class="input" id="reg-password" name="password" type="password" autocomplete="new-password" required>
+            <button type="button" class="reveal" data-reveal="reg-password" aria-label="Show password">👁</button>
+          </div>
+          <div class="meter" aria-hidden="true"><span id="pw-meter"></span></div>
+          <p class="field-hint">At least 8 characters, with a letter and a number.</p>
+          <p class="field-error" data-error-for="password"></p>
+        </div>
+
+        <div class="field">
+          <label for="reg-confirm">Confirm password</label>
+          <div class="password-wrap">
+            <input class="input" id="reg-confirm" name="confirm" type="password" autocomplete="new-password" required>
+            <button type="button" class="reveal" data-reveal="reg-confirm" aria-label="Show password">👁</button>
+          </div>
+          <p class="field-error" data-error-for="confirm"></p>
+        </div>
+
+        <p class="field-error form-error" data-error-for="form"></p>
+
+        <button class="btn primary lg block" type="submit" id="register-submit">
+          <span class="label">Create account &amp; continue</span>
+        </button>
+
+        <p class="switch-line">Already registered? <button type="button" class="linkish" data-goto="login">Sign in instead</button></p>
+      </form>
+
+    </div>
+
+    <p class="auth-foot faint">
+      Runs entirely on this computer · <span id="foot-state">checking ballot status…</span>
+    </p>
+  </main>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/auth.js"></script>
+</body>
+</html>

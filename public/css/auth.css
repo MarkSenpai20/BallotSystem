@@ -1,0 +1,245 @@
+/* auth.css — the sign-in / register screen.
+   Layout is the 60/30 split made literal: the blue brand panel is the dominant
+   field, the white card is the reading surface, and the only yellow on screen
+   is the submit button. */
+
+.auth-body { min-height: 100dvh; background: var(--canvas); }
+
+.auth-shell {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+}
+
+/* ---------------- 60% brand panel ---------------- */
+.brand-panel {
+  background:
+    radial-gradient(1100px 620px at 12% -8%, rgba(255, 198, 41, 0.16), transparent 62%),
+    radial-gradient(760px 520px at 96% 108%, rgba(59, 109, 246, 0.42), transparent 60%),
+    linear-gradient(155deg, var(--blue-800) 0%, var(--blue-900) 58%, var(--blue-950) 100%);
+  color: #fff;
+  padding: clamp(1.6rem, 4vw, 3.4rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2rem;
+  position: relative;
+  overflow: hidden;
+}
+.brand-panel::after {
+  /* faint ballot-paper texture, pure CSS so it stays offline */
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 100% 34px;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
+}
+.brand-inner { position: relative; z-index: 1; max-width: 34rem; }
+
+.brand-mark {
+  width: 68px; height: 68px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: grid; place-items: center;
+  padding: 8px;
+  margin-bottom: 1.3rem;
+  backdrop-filter: blur(6px);
+}
+.brand-mark img { width: 100%; height: 100%; object-fit: contain; }
+
+.brand-panel h1 {
+  font-size: clamp(1.9rem, 3.4vw, 2.9rem);
+  letter-spacing: -0.03em;
+  margin-bottom: 0.4rem;
+}
+.brand-sub {
+  color: var(--yellow-500);
+  font-weight: 600;
+  font-size: clamp(0.98rem, 1.5vw, 1.12rem);
+  letter-spacing: 0.01em;
+}
+
+.brand-points {
+  list-style: none;
+  margin: 2.1rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.brand-points li {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  gap: 0.85rem;
+  align-items: start;
+  font-size: 0.94rem;
+  color: rgba(255, 255, 255, 0.82);
+  line-height: 1.5;
+}
+.brand-points span {
+  width: 34px; height: 34px;
+  display: grid; place-items: center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 0.95rem;
+}
+.brand-points strong { color: #fff; font-weight: 700; }
+
+.brand-state { margin-top: 1.8rem; }
+.brand-state .badge {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #fff;
+  font-size: 0.78rem;
+  padding: 0.3rem 0.75rem;
+}
+.brand-state .badge.live { background: var(--yellow-500); color: var(--on-accent); border-color: var(--yellow-500); }
+
+.brand-foot {
+  position: relative; z-index: 1;
+  font-size: 0.88rem;
+  color: rgba(255, 255, 255, 0.6);
+}
+.brand-foot a { color: var(--yellow-500); font-weight: 600; text-decoration: none; }
+.brand-foot a:hover { text-decoration: underline; }
+
+/* ---------------- 30% form panel ---------------- */
+.auth-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 1rem;
+  padding: clamp(1.1rem, 3vw, 2.6rem);
+  background: var(--canvas);
+}
+
+.auth-card {
+  width: min(470px, 100%);
+  padding: clamp(1.3rem, 3vw, 2.1rem);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow);
+}
+
+.auth-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem; }
+
+.tabs {
+  position: relative;
+  display: flex;
+  gap: 0.2rem;
+  padding: 4px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  flex: 1;
+}
+.tab {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 0.5rem 0.9rem;
+  border-radius: 99px;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: color var(--t-fast);
+  min-height: 40px;
+}
+.tab.active { color: var(--brand-strong); }
+.tab-slider {
+  position: absolute;
+  top: 4px; bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 99px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--t);
+}
+.tabs.on-register .tab-slider { transform: translateX(100%); }
+
+.theme-toggle { flex: none; }
+.theme-icon { font-size: 1.15rem; line-height: 1; }
+
+.auth-form { display: flex; flex-direction: column; gap: 0.95rem; }
+.auth-form.hidden { display: none; }
+.form-title { font-size: 1.35rem; }
+.form-lede { font-size: 0.92rem; margin-top: -0.55rem; margin-bottom: 0.2rem; }
+
+.password-wrap { position: relative; }
+.password-wrap .input { padding-right: 3rem; }
+.reveal {
+  position: absolute;
+  right: 6px; top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0.45rem 0.55rem;
+  border-radius: var(--r-sm);
+  font-size: 1rem;
+  opacity: 0.55;
+  line-height: 1;
+}
+.reveal:hover { opacity: 1; background: var(--surface-3); }
+
+.meter { height: 5px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.meter span { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--bad); transition: width var(--t), background var(--t); }
+.meter span.mid { background: var(--accent); }
+.meter span.good { background: var(--ok); }
+
+.form-error:empty { display: none; }
+.form-error {
+  background: var(--bad-soft);
+  border: 1px solid var(--bad);
+  color: var(--bad);
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--r);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.switch-line { text-align: center; font-size: 0.9rem; color: var(--text-soft); }
+.linkish {
+  border: 0; background: none; padding: 0;
+  color: var(--brand); font-weight: 700; cursor: pointer;
+  font-size: inherit; text-decoration: underline; text-underline-offset: 3px;
+}
+
+.auth-foot { text-align: center; }
+
+.btn .spinner { display: none; }
+.btn.busy .spinner { display: block; border-top-color: currentColor; }
+.btn.busy .label { opacity: 0.75; }
+
+/* ---------------- Responsive ---------------- */
+@media (max-width: 940px) {
+  .auth-shell { grid-template-columns: 1fr; }
+  .brand-panel {
+    padding: 1.5rem 1.25rem 1.75rem;
+    gap: 1.1rem;
+    justify-content: flex-start;
+  }
+  .brand-points { display: none; }
+  .brand-mark { width: 52px; height: 52px; border-radius: 15px; margin-bottom: 0.9rem; }
+  .brand-panel h1 { font-size: 1.55rem; }
+  .brand-foot { font-size: 0.82rem; }
+  .auth-panel { padding: 1.1rem 1rem 2rem; }
+  .auth-card { box-shadow: var(--shadow); }
+}
+
+@media (max-width: 420px) {
+  .auth-card { padding: 1.15rem; border-radius: var(--r-lg); }
+  .form-title { font-size: 1.2rem; }
+}
+
+/* Short landscape phones: don't waste height on the banner */
+@media (max-height: 560px) and (max-width: 940px) {
+  .brand-panel { padding: 0.9rem 1.1rem; }
+  .brand-panel h1 { font-size: 1.25rem; }
+  .brand-sub, .brand-foot { display: none; }
+}

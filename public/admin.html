@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<title>Admin — Ballot Management</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/admin.css">
+</head>
+<body class="admin-body">
+
+<!-- ===================== PIN gate ===================== -->
+<!-- hidden until the session check decides: an authenticated refresh must never
+     flash the PIN screen at the host mid-election -->
+<div class="gate" id="gate" hidden>
+  <form class="gate-card card" id="pin-form" novalidate>
+    <img src="/assets/logo.svg" alt="" class="gate-logo">
+    <h1>Ballot Management</h1>
+    <p class="muted">Enter the 6-digit PIN printed in the server terminal.</p>
+
+    <div class="pin-row" id="pin-row">
+      <input class="pin-box" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit 1" data-autofocus>
+      <input class="pin-box" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit 2">
+      <input class="pin-box" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit 3">
+      <input class="pin-box" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit 4">
+      <input class="pin-box" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit 5">
+      <input class="pin-box" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit 6">
+    </div>
+
+    <p class="field-error center" id="pin-error"></p>
+    <button class="btn primary lg block" type="submit" id="pin-submit">Unlock console</button>
+
+    <p class="faint center gate-hint">
+      Lost the PIN? Stop the server and run <code class="mono">npm run show-pin</code>,
+      or <code class="mono">npm run reset-pin</code> to issue a new one.
+    </p>
+  </form>
+</div>
+
+<!-- ===================== Console ===================== -->
+<div class="console" id="console" hidden>
+
+  <header class="admin-bar">
+    <button class="btn ghost icon nav-toggle" id="nav-toggle" type="button" aria-label="Menu"><span class="burger"><i></i><i></i><i></i></span></button>
+    <img id="admin-logo" src="/assets/logo.svg" alt="" class="admin-logo">
+    <div class="admin-titles">
+      <strong id="admin-title">STI Voting System</strong>
+      <span class="faint">Ballot management console</span>
+    </div>
+
+    <div class="spacer"></div>
+
+    <span class="state-chip" id="state-chip">
+      <span class="pip"></span>
+      <span id="state-label">—</span>
+      <code class="mono" id="state-mask"></code>
+    </span>
+
+    <button class="btn ghost icon" id="admin-theme" type="button" aria-label="Switch theme"><span style="font-size:1.15rem">◐</span></button>
+    <button class="btn sm" id="admin-logout" type="button">Lock</button>
+  </header>
+
+  <nav class="admin-nav" id="admin-nav" aria-label="Sections">
+    <button class="nav-item active" data-tab="dashboard" type="button"><span aria-hidden="true">▦</span> Dashboard</button>
+    <button class="nav-item" data-tab="positions" type="button"><span aria-hidden="true">☰</span> Positions</button>
+    <button class="nav-item" data-tab="candidates" type="button"><span aria-hidden="true">☺</span> Candidates</button>
+    <button class="nav-item" data-tab="voters" type="button"><span aria-hidden="true">⚇</span> Voters</button>
+    <button class="nav-item" data-tab="data" type="button"><span aria-hidden="true">⇅</span> Load &amp; Export</button>
+    <button class="nav-item" data-tab="settings" type="button"><span aria-hidden="true">⚙</span> Branding &amp; Email</button>
+    <button class="nav-item" data-tab="audit" type="button"><span aria-hidden="true">✓</span> Integrity</button>
+  </nav>
+
+  <main class="admin-main" id="admin-main">
+
+    <!-- ============ Dashboard ============ -->
+    <section class="tab-panel" data-panel="dashboard">
+      <div class="panel-header">
+        <div>
+          <h1>Dashboard</h1>
+          <p class="muted">Control the ballot and watch it live.</p>
+        </div>
+        <span class="badge" id="admin-count">—</span>
+      </div>
+
+      <div class="control-deck card">
+        <div class="deck-head">
+          <div>
+            <h2 class="panel-title">Ballot control</h2>
+            <p class="faint" id="control-help">The ballot has not been opened yet.</p>
+          </div>
+          <code class="mono state-binary" id="state-binary">—</code>
+        </div>
+        <div class="deck-buttons">
+          <button class="btn primary" data-action="open" type="button"><span data-open-label>▶ Open ballot</span></button>
+          <button class="btn" data-action="pause" type="button">⏸ Pause</button>
+          <button class="btn" data-action="resume" type="button">⏵ Continue</button>
+          <button class="btn danger" data-action="close" type="button">■ Close ballot</button>
+          <button class="btn danger" data-action="cancel" type="button">⊘ Cancel ballot</button>
+          <span class="deck-sep"></span>
+          <button class="btn ghost sm" data-action="reopen" type="button">↻ Re-open after close</button>
+          <button class="btn ghost sm" data-action="unlock" type="button">🔓 Unlock for editing</button>
+        </div>
+
+        <div class="deck-danger">
+          <div class="stack" style="gap:0.1rem;min-width:0">
+            <strong>Test reset</strong>
+            <span class="faint" id="clear-votes-hint">Delete every vote so the whole system can be run through again.</span>
+          </div>
+          <button class="btn danger" id="clear-votes-dash" type="button">⟲ Clear all votes</button>
+        </div>
+      </div>
+
+      <div class="stat-grid" id="stat-grid"></div>
+
+      <div class="split">
+        <div class="panel">
+          <div class="row" style="margin-bottom:0.8rem">
+            <h2 class="panel-title">Live results</h2>
+            <div class="spacer"></div>
+            <span class="faint" id="results-updated"></span>
+          </div>
+          <div id="results-body"><div class="empty">No votes yet.</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="row" style="margin-bottom:0.8rem">
+            <h2 class="panel-title">Voter roster</h2>
+            <div class="spacer"></div>
+            <input class="input sm-input" id="roster-search" placeholder="Search…" aria-label="Search roster">
+          </div>
+          <div id="roster-body"><div class="empty">No one has registered yet.</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Positions ============ -->
+    <section class="tab-panel hidden" data-panel="positions">
+      <div class="panel-header">
+        <div>
+          <h1>Positions</h1>
+          <p class="muted">Each position owns a permanent bit index — that is what makes double voting impossible.</p>
+        </div>
+        <button class="btn primary" id="add-position" type="button">+ Create position</button>
+      </div>
+      <div class="lock-note" id="positions-lock" hidden></div>
+      <div id="positions-body"><div class="empty">No positions yet. Create the first one.</div></div>
+    </section>
+
+    <!-- ============ Candidates ============ -->
+    <section class="tab-panel hidden" data-panel="candidates">
+      <div class="panel-header">
+        <div>
+          <h1>Candidates</h1>
+          <p class="muted">Add runners to each position, one at a time or in a batch.</p>
+        </div>
+        <div class="row-wrap">
+          <button class="btn" id="batch-runners" type="button">⇢ Batch add</button>
+          <button class="btn primary" id="add-runner" type="button">+ Add candidate</button>
+        </div>
+      </div>
+      <div class="lock-note" id="candidates-lock" hidden></div>
+      <div id="candidates-body"><div class="empty">Create a position first, then add candidates to it.</div></div>
+    </section>
+
+    <!-- ============ Voters ============ -->
+    <section class="tab-panel hidden" data-panel="voters">
+      <div class="panel-header">
+        <div>
+          <h1>Voters</h1>
+          <p class="muted">Every account is unique by student ID and by school email. Use <strong>Allow re-vote</strong> to reset one voter while testing.</p>
+        </div>
+        <div class="row-wrap">
+          <input class="input sm-input" id="voter-search" placeholder="Search name, ID or email" aria-label="Search voters">
+          <button class="btn primary" id="add-voter" type="button">+ Add voter</button>
+        </div>
+      </div>
+      <div id="voters-body"><div class="empty">No voters registered yet.</div></div>
+    </section>
+
+    <!-- ============ Load & Export ============ -->
+    <section class="tab-panel hidden" data-panel="data">
+      <div class="panel-header">
+        <div>
+          <h1>Load &amp; Export</h1>
+          <p class="muted">Import from CSV or an existing database; export everything at once.</p>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h2 class="panel-title">Load DB / CSV</h2>
+          <p class="faint" style="margin:0.35rem 0 0.9rem">
+            Drop a <strong>.csv</strong> of voters, positions or candidates — the layout is detected automatically.
+            For a ballot sheet you then confirm the <strong>label voters will see</strong> for each position variable.
+            A <strong>.db</strong> file replaces the current database (the current one is backed up first).
+          </p>
+
+          <label class="dropzone" id="dropzone">
+            <input type="file" id="import-file" accept=".csv,.txt,.db,.sqlite,.sqlite3" class="sr-only">
+            <span class="dz-icon" aria-hidden="true">⇪</span>
+            <span class="dz-title">Choose a file or drop it here</span>
+            <span class="faint">CSV · SQLite .db</span>
+          </label>
+
+          <div id="import-preview" class="import-preview" hidden></div>
+
+          <details class="hint-box">
+            <summary>What columns should my CSV have?</summary>
+            <div class="hint-body">
+              <p><strong>Voters:</strong> <code class="mono">Student No, Full Name, Email, Course, Year</code></p>
+              <p><strong>Ballot — one column per position</strong> (the usual Excel transform):</p>
+              <pre class="mono csv-sample">PRESIDENT,VICE_PRESIDENT,SECRETARY
+Juan Dela Cruz,Ana Reyes,Liza Mendoza
+Maria Santos,Mark Villanueva,</pre>
+              <p><strong>Ballot — one row per candidate:</strong> <code class="mono">Position, Name, Course, Year, Partylist, Description</code></p>
+              <p><strong>Positions only:</strong> <code class="mono">Title, Description, Seats</code></p>
+              <p class="faint">
+                Header names are matched loosely — “Student ID”, “ID Number” and “student_no” all work.
+                Position variables like <code class="mono">VICE_PRESIDENT</code> are turned into readable labels
+                (“Vice President”) for you to confirm or rename. Candidate photos are added afterwards by editing
+                each candidate.
+              </p>
+            </div>
+          </details>
+        </div>
+
+        <div class="panel">
+          <h2 class="panel-title">Export</h2>
+          <p class="faint" style="margin:0.35rem 0 0.9rem">
+            One download containing every table in separate sheets/files:
+            Summary, Students, Positions, Candidates, Results, Winners, Vote Log and Audit Trail.
+          </p>
+
+          <div class="stack" style="gap:0.55rem">
+            <label class="check"><input type="checkbox" id="fmt-xlsx" checked><span><strong>Excel (.xlsx)</strong><br><span class="faint">One sheet per table, plus native charts.</span></span></label>
+            <label class="check"><input type="checkbox" id="fmt-csv" checked><span><strong>CSV bundle</strong><br><span class="faint">One .csv per table.</span></span></label>
+            <label class="check"><input type="checkbox" id="fmt-sql" checked><span><strong>SQL dump</strong><br><span class="faint">Schema, data and reporting views.</span></span></label>
+            <hr class="divider">
+            <label class="check"><input type="checkbox" id="fmt-charts" checked><span><strong>Include charts</strong><br><span class="faint">Turnout pie + a bar chart per position.</span></span></label>
+            <label class="check"><input type="checkbox" id="fmt-identity"><span><strong>Name voters in the vote log</strong><br><span class="faint">Off by default — the log uses anonymous ballot codes so it can be shared without exposing who voted for whom.</span></span></label>
+          </div>
+
+          <button class="btn primary block" id="export-btn" type="button" style="margin-top:1rem">⤓ Export everything</button>
+
+          <hr class="divider">
+          <div class="row-wrap">
+            <button class="btn sm" id="backup-btn" type="button">Save a database backup</button>
+            <button class="btn sm danger" id="reset-votes" type="button">Clear all votes (test reset)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Branding & Email ============ -->
+    <section class="tab-panel hidden" data-panel="settings">
+      <div class="panel-header">
+        <div>
+          <h1>Branding &amp; Email formats</h1>
+          <p class="muted">Rename the system, change the logo, and decide which email addresses may register.</p>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h2 class="panel-title">System identity</h2>
+          <div class="stack" style="margin-top:0.8rem">
+            <div class="field">
+              <label for="set-title">Header title</label>
+              <input class="input" id="set-title" maxlength="120" placeholder="CSIT Club - 2026 - STI College">
+              <p class="field-hint">Shown on the sign-in screen, the ballot header and every export.</p>
+            </div>
+            <div class="field">
+              <label for="set-subtitle">Subtitle</label>
+              <input class="input" id="set-subtitle" maxlength="120" placeholder="Student Council Elections">
+            </div>
+
+            <div class="field">
+              <label>Logo</label>
+              <div class="logo-row">
+                <img id="logo-preview" src="/assets/logo.svg" alt="Current logo">
+                <div class="stack" style="gap:0.4rem">
+                  <input type="file" id="logo-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="sr-only">
+                  <button class="btn sm" id="logo-pick" type="button">Upload a logo</button>
+                  <button class="btn sm ghost" id="logo-reset" type="button">Use the default</button>
+                </div>
+              </div>
+            </div>
+
+            <hr class="divider">
+            <label class="check"><input type="checkbox" id="set-selfreg"><span><strong>Allow students to register themselves</strong><br><span class="faint">Turn off to accept only imported accounts.</span></span></label>
+            <label class="check"><input type="checkbox" id="set-requirerule"><span><strong>Require a matching email format</strong><br><span class="faint">Registrations are rejected unless the email matches a rule below.</span></span></label>
+
+            <button class="btn primary" id="save-settings" type="button">Save identity</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2 class="panel-title">Valid email formats</h2>
+          <p class="faint" style="margin:0.35rem 0 0.9rem">
+            Paste one real address and the format is worked out for you — for example
+            <code class="mono">cruz.362890@laoag.sti.edu.ph</code> becomes
+            <em>String + “.” + 6 integers + “@” + String + “.” + String + “.” + String + “.” + String</em>.
+          </p>
+
+          <div class="field">
+            <label for="rule-sample">Example address</label>
+            <div class="row" style="gap:0.5rem">
+              <input class="input" id="rule-sample" placeholder="cruz.362890@laoag.sti.edu.ph">
+              <button class="btn brand" id="rule-infer" type="button">Read format</button>
+            </div>
+          </div>
+
+          <div id="rule-builder" class="rule-builder" hidden></div>
+
+          <hr class="divider">
+          <div id="rules-body"><div class="empty">No email formats yet — any valid address will be accepted.</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Integrity ============ -->
+    <section class="tab-panel hidden" data-panel="audit">
+      <div class="panel-header">
+        <div>
+          <h1>Integrity</h1>
+          <p class="muted">Proof that nothing was altered, plus the full activity log.</p>
+        </div>
+        <button class="btn" id="refresh-audit" type="button">↻ Refresh</button>
+      </div>
+
+      <div id="integrity-body"></div>
+
+      <div class="panel" style="margin-top:1rem">
+        <h2 class="panel-title">Activity log</h2>
+        <div id="audit-body" style="margin-top:0.8rem"><div class="empty">Nothing logged yet.</div></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/admin.js"></script>
+</body>
+</html>

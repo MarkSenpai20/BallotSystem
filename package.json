@@ -1,0 +1,26 @@
+{
+  "name": "sti-ballot-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-first ballot voting system with bitwise vote integrity, local SQLite database and a live admin console.",
+  "main": "server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "reset-pin": "node server.js --reset-pin",
+    "show-pin": "node server.js --show-pin"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "jszip": "^3.10.1",
+    "multer": "^2.2.0",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "cross-env": "^10.1.0"
+  }
+}
