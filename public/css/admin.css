@@ -412,3 +412,30 @@
 /* Row actions read as labels, not as wrapped fragments. */
 table.data td .btn { white-space: nowrap; }
 table.data td:last-child { white-space: nowrap; }
+
+/* Abstentions read as a tally, never as a contender for the seat. */
+.bar-row.abstain-row .who { color: var(--text-soft); font-style: italic; }
+.bar-row.abstain-row .fill { background: var(--border-strong); }
+
+/* ---- Email format notation editor ---- */
+.chip-btn { cursor: pointer; border: 1px solid var(--brand); font-family: var(--mono); }
+.chip-btn:hover { background: var(--brand); color: #fff; }
+.rule-card .notation {
+  font-weight: 700;
+  color: var(--brand);
+  background: var(--surface-3);
+  padding: 0.2rem 0.45rem;
+  border-radius: var(--r-sm);
+  display: inline-block;
+  margin-bottom: 0.25rem;
+}
+.fix-hint {
+  margin-top: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--r);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  font-size: 0.85rem;
+}
+.fix-hint .btn { font-family: var(--mono); }
+#rule-verdict .test-verdict { display: block; margin-top: 0.35rem; }

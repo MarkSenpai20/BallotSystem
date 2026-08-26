@@ -505,3 +505,68 @@
   .appbar, .action-bar, .position-strip, .profile-pane, .reset-row { display: none !important; }
   body { padding: 0; background: #fff; }
 }
+
+/* ==========================================================================
+   Abstain — only rendered when the event allows it.
+
+   Deliberately NOT yellow: yellow means "this is my candidate". An abstention
+   is a decision, so it reads as chosen (solid border, check) but stays neutral
+   grey so it can never be mistaken for a vote at a glance.
+   ========================================================================== */
+.abstain-card {
+  border-style: dashed;
+  background: var(--surface-2);
+}
+.abstain-card.selected {
+  border-style: solid;
+  border-color: var(--text-faint);
+  box-shadow: 0 0 0 4px rgba(100, 116, 139, 0.22), var(--shadow);
+}
+.abstain-card.selected::after {
+  background: var(--text-soft);
+  color: var(--surface);
+}
+
+.abstain-pick {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  padding: 0.85rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.15rem;
+  min-height: 100%;
+  transition: background var(--t-fast);
+}
+.abstain-pick:hover { background: var(--surface-3); }
+
+.abstain-mark {
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--text-faint);
+  margin-bottom: 0.3rem;
+}
+.abstain-title { font-weight: 700; font-size: 0.99rem; color: var(--text-soft); }
+.abstain-sub { font-size: 0.8rem; color: var(--text-faint); line-height: 1.35; }
+
+.abstain-card .pick-cta .box { border-radius: 5px; }
+.abstain-card.selected .pick-cta { color: var(--text-soft); }
+.abstain-card.selected .pick-cta .box {
+  background: var(--text-soft);
+  border-color: var(--text-soft);
+  color: var(--surface);
+}
+
+/* Position tab + badge for an abstained race */
+.pos-tab.abstained.done .tick { background: var(--text-faint); border-color: var(--text-faint); color: var(--surface); }
+.badge.muted-badge { background: var(--surface-3); color: var(--text-soft); border-color: var(--border-strong); }
+
+/* Review + receipt */
+.review-item.abstained { border-style: dashed; background: var(--surface-3); }
+.review-item.abstained .rv-name { color: var(--text-soft); }
+.review-item .abstain-mark { font-size: 1.3rem; margin: 0; }
+.receipt-row .who.abstained-text { color: var(--text-soft); font-style: italic; }

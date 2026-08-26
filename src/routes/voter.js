@@ -26,6 +26,9 @@ router.post('/draft', requireVoter, (req, res, next) => {
   try {
     ballot.saveDraft(req.student.id, {
       selections: req.body?.selections || {},
+      // Abstentions are part of the draft: without this a recovered ballot would
+      // silently lose every "I decline this race" the voter had already made.
+      abstained: Array.isArray(req.body?.abstained) ? req.body.abstained.map(Number).filter(Number.isFinite) : [],
       activePosition: req.body?.activePosition ?? null,
       stage: req.body?.stage || 'voting',
       savedAt: Date.now(),
@@ -44,18 +47,25 @@ router.get('/draft', requireVoter, (req, res) => {
 router.post('/review', requireVoter, (req, res, next) => {
   try {
     const selections = req.body?.selections || {};
+    const abstained = new Set((req.body?.abstained || []).map(Number));
+    const allowAbstain = ballot.abstainAllowed();
     const groups = ballot.votablePositions();
     const out = [];
     let missing = 0;
+    let abstainCount = 0;
     for (const { position, runners } of groups) {
       const chosen = (selections[String(position.id)] || []).map(Number);
       const picked = runners.filter((runner) => chosen.includes(runner.id));
-      if (picked.length !== position.max_choices) missing += 1;
+      const isAbstain = allowAbstain && abstained.has(position.id) && picked.length === 0;
+      const complete = isAbstain || picked.length === position.max_choices;
+      if (!complete) missing += 1;
+      if (isAbstain) abstainCount += 1;
       out.push({
         positionId: position.id,
         title: position.title,
         maxChoices: position.max_choices,
-        complete: picked.length === position.max_choices,
+        abstained: isAbstain,
+        complete,
         runners: picked.map((runner) => ({
           id: runner.id,
           fullName: runner.full_name,
@@ -66,7 +76,7 @@ router.post('/review', requireVoter, (req, res, next) => {
         })),
       });
     }
-    res.json({ ok: missing === 0, missing, positions: out });
+    res.json({ ok: missing === 0, missing, abstained: abstainCount, allowAbstain, positions: out });
   } catch (err) {
     next(err);
   }

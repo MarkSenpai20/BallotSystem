@@ -10,7 +10,7 @@
 */
 (function () {
   'use strict';
-  const { $, $$, el, api, toast, modal, confirmDialog, applyTheme, currentTheme, initTheme, connect, debounce, timeAgo, formatDate, avatarNode } = App;
+  const { $, $$, el, api, toast, modal, confirmDialog, applyTheme, currentTheme, initTheme, connect, debounce, timeAgo, formatDate, avatarNode, shrinkImage } = App;
 
   const state = {
     tab: 'dashboard',
@@ -237,6 +237,13 @@
     const openLabel = $('[data-open-label]');
     if (openLabel) openLabel.textContent = s.closed ? '▶ Start a new run' : '▶ Open ballot';
 
+    const abstainStatus = $('#abstain-status');
+    if (abstainStatus) {
+      abstainStatus.textContent = s.allowAbstain
+        ? 'Abstaining is ALLOWED — voters may decline any position.'
+        : 'Abstaining is OFF — every position must have a choice.';
+    }
+
     const danger = $('.deck-danger');
     if (danger) {
       danger.classList.toggle('live', !!s.votingAllowed);
@@ -304,6 +311,7 @@
       stat(`${t.percent}%`, 'Turnout'),
       stat(t.notVoted + t.partial, 'Yet to finish'),
       stat(t.totalVotes, 'Individual votes'),
+      ...(t.totalAbstentions ? [stat(t.totalAbstentions, 'Abstentions')] : []),
       stat(state.roster.filter((r) => r.online).length, 'Online now')
     );
   }
@@ -328,13 +336,22 @@
           result.tie ? el('span', { class: 'badge bad' }, 'Tie') : null
         )
       );
-      const max = Math.max(1, ...result.runners.map((r) => r.votes));
+      const max = Math.max(1, ...result.runners.map((r) => r.votes), result.abstentions || 0);
       for (const runner of result.runners) {
         group.append(
           el('div', { class: `bar-row ${runner.isWinner ? 'win' : ''}` },
             el('span', { class: 'who' }, runner.isWinner ? el('span', { class: 'crown' }, '★ ') : '', runner.fullName),
             el('span', { class: 'track' }, el('span', { class: 'fill', style: { width: `${(runner.votes / max) * 100}%` } })),
             el('span', { class: 'n' }, `${runner.votes} · ${runner.share}%`)
+          )
+        );
+      }
+      if (result.abstentions) {
+        group.append(
+          el('div', { class: 'bar-row abstain-row' },
+            el('span', { class: 'who' }, '⊘ Abstained'),
+            el('span', { class: 'track' }, el('span', { class: 'fill', style: { width: `${(result.abstentions / max) * 100}%` } })),
+            el('span', { class: 'n' }, String(result.abstentions))
           )
         );
       }
@@ -1275,8 +1292,31 @@
     $('#set-subtitle').value = settings.system_subtitle || '';
     $('#set-selfreg').checked = settings.allow_self_register === '1';
     $('#set-requirerule').checked = settings.require_email_rule === '1';
+    $('#set-abstain').checked = settings.allow_abstain === '1';
+    updateAbstainNote();
     $('#logo-preview').src = settings.logo_path || '/assets/logo.svg';
   }
+
+  /** Warn plainly if the rule is being changed with voters already on the ballot. */
+  function updateAbstainNote() {
+    const note = $('#abstain-note');
+    if (!note) return;
+    const saved = state.data?.settings?.allow_abstain === '1';
+    const now = $('#set-abstain').checked;
+    const live = state.ballotState?.votingAllowed;
+    if (saved === now || !live) {
+      note.hidden = true;
+      return;
+    }
+    note.hidden = false;
+    note.style.color = 'var(--warn)';
+    note.style.fontWeight = '700';
+    note.textContent = now
+      ? 'Voting is live — saving this adds an Abstain option to every open ballot immediately.'
+      : 'Voting is live — saving this removes Abstain from every open ballot. Ballots already submitted are not affected.';
+  }
+
+  $('#set-abstain').addEventListener('change', updateAbstainNote);
 
   $('#save-settings').addEventListener('click', async () => {
     try {
@@ -1285,10 +1325,18 @@
         system_subtitle: $('#set-subtitle').value,
         allow_self_register: $('#set-selfreg').checked,
         require_email_rule: $('#set-requirerule').checked,
+        allow_abstain: $('#set-abstain').checked,
       });
+      const before = state.data.settings.allow_abstain;
       state.data.settings = result.settings;
       renderBranding();
-      toast.ok('Saved. The sign-in screen and every export use the new name.');
+      updateAbstainNote();
+      if (before !== result.settings.allow_abstain) {
+        toast.ok(result.settings.allow_abstain === '1' ? 'Abstaining is now allowed.' : 'Abstaining is now switched off.');
+        await refreshAll();
+      } else {
+        toast.ok('Saved. The sign-in screen and every export use the new name.');
+      }
     } catch (err) {
       toast.bad(err.message);
     }
@@ -1326,80 +1374,161 @@
   /* ================================================================== *
    * Email rules
    * ================================================================== */
+  /**
+   * The format is TYPED, not inferred: `string.decimal(6)@laoag.sti.edu.ph`.
+   * It compiles as you type, and a rejected test address says which part refused
+   * it — the difference between "hexadecimal" and "alphanumeric" is exactly the
+   * kind of thing a bare red ✕ would leave you guessing at.
+   */
+  const ruleEditor = { tokens: null, pattern: '', notation: '' };
+
+  /** Insertable keyword chips, taken from the server's own vocabulary. */
+  async function loadVocabulary() {
+    const chips = $('#vocab-chips');
+    if (!chips || chips.childElementCount) return;
+    try {
+      const vocab = await api.get('/api/admin/email-rules/vocabulary');
+      chips.replaceChildren(
+        ...vocab.types.map((type) =>
+          el('button', {
+            class: 'token chip-btn',
+            type: 'button',
+            title: `${type.label} — ${type.hint}   ${type.regex}`,
+            onclick: () => {
+              const input = $('#rule-notation');
+              const at = input.selectionStart ?? input.value.length;
+              input.value = input.value.slice(0, at) + type.keyword + input.value.slice(input.selectionEnd ?? at);
+              input.focus();
+              input.selectionStart = input.selectionEnd = at + type.keyword.length;
+              compileNotation();
+            },
+          }, type.keyword)
+        )
+      );
+    } catch {
+      /* the field still works without the chips */
+    }
+  }
+
+  const compileNotation = debounce(async () => {
+    const notation = $('#rule-notation').value.trim();
+    const compiled = $('#rule-compiled');
+    const error = $('#rule-error');
+    error.textContent = '';
+
+    if (!notation) {
+      compiled.hidden = true;
+      ruleEditor.tokens = null;
+      $('#rule-save').disabled = true;
+      runRuleTest();
+      return;
+    }
+    try {
+      const result = await api.post('/api/admin/email-rules/parse', { notation });
+      ruleEditor.tokens = result.tokens;
+      ruleEditor.pattern = result.pattern;
+      ruleEditor.notation = result.notation;
+      compiled.hidden = false;
+      compiled.replaceChildren(
+        el('div', { class: 'stack', style: { gap: '0.35rem' } },
+          el('span', { class: 'pane-label' }, 'Reads as'),
+          el('div', {}, result.summary),
+          el('code', { class: 'mono faint', style: { wordBreak: 'break-all' } }, result.pattern)
+        )
+      );
+      $('#rule-save').disabled = false;
+    } catch (err) {
+      ruleEditor.tokens = null;
+      compiled.hidden = true;
+      error.textContent = err.message;
+      $('#rule-save').disabled = true;
+    }
+    runRuleTest();
+  }, 220);
+
+  const runRuleTest = debounce(async () => {
+    const host = $('#rule-verdict');
+    const value = $('#rule-test').value.trim();
+    if (!value || !ruleEditor.tokens) {
+      host.replaceChildren();
+      return;
+    }
+    try {
+      const outcome = await api.post('/api/admin/email-rules/test', { notation: $('#rule-notation').value.trim(), samples: [value] });
+      const result = outcome.results[0];
+      if (result.ok) {
+        host.replaceChildren(el('div', { class: 'test-verdict ok' }, '✓ accepted by this format'));
+        return;
+      }
+      const fix = result.suggestion;
+      host.replaceChildren(
+        el('div', { class: 'test-verdict bad' }, '✕ rejected by this format'),
+        fix
+          ? el('div', { class: 'fix-hint' },
+              el('div', {}, fix.why),
+              el('div', { style: { marginTop: '0.3rem' } }, `Use ${fix.to} for that part instead:`),
+              el('button', {
+                class: 'btn sm brand',
+                type: 'button',
+                style: { marginTop: '0.4rem' },
+                onclick: () => {
+                  $('#rule-notation').value = fix.notation;
+                  compileNotation();
+                  compileNotation.flush?.();
+                },
+              }, fix.notation)
+            )
+          : null
+      );
+    } catch {
+      host.replaceChildren();
+    }
+  }, 250);
+
+  $('#rule-notation').addEventListener('input', compileNotation);
+  $('#rule-test').addEventListener('input', runRuleTest);
+
+  $('#rule-clear').addEventListener('click', () => {
+    $('#rule-notation').value = '';
+    $('#rule-test').value = '';
+    $('#rule-label').value = '';
+    $('#rule-sample').value = '';
+    compileNotation();
+  });
+
   $('#rule-infer').addEventListener('click', async () => {
     const sample = $('#rule-sample').value.trim();
     if (!sample) return toast.warn('Type an example address first.');
     try {
       const result = await api.post('/api/admin/email-rules/infer', { sample });
-      state.ruleTokens = result.tokens;
-      showRuleBuilder(result, sample);
+      $('#rule-notation').value = result.notation;
+      if (!$('#rule-test').value.trim()) $('#rule-test').value = sample;
+      compileNotation();
+      toast.ok('Format read from that address — edit it if the shape is not quite right.');
     } catch (err) {
       toast.bad(err.message);
     }
   });
 
-  function showRuleBuilder(result, sample) {
-    const host = $('#rule-builder');
-    host.hidden = false;
-    const label = el('input', { class: 'input', placeholder: 'Name this format (e.g. STI school email)', value: 'School email format' });
-    const testInput = el('input', { class: 'input sm-input', placeholder: 'Test another address' });
-    const verdict = el('span', { class: 'test-verdict' });
-
-    const tokenRow = el('div', { class: 'token-row' },
-      ...result.tokens.map((token) => {
-        if (token.t === 'literal') return el('span', { class: 'token lit' }, token.v);
-        if (token.t === 'digits') return el('span', { class: 'token num' }, token.n ? `${token.n} integers` : 'integers');
-        return el('span', { class: 'token' }, 'String');
-      })
-    );
-
-    async function runTest() {
-      const value = testInput.value.trim();
-      if (!value) {
-        verdict.textContent = '';
-        return;
-      }
-      try {
-        const outcome = await api.post('/api/admin/email-rules/test', { tokens: state.ruleTokens, samples: [value] });
-        const ok = outcome.results[0].ok;
-        verdict.textContent = ok ? '✓ accepted' : '✕ rejected';
-        verdict.className = `test-verdict ${ok ? 'ok' : 'bad'}`;
-      } catch {
-        verdict.textContent = '';
-      }
+  $('#rule-save').addEventListener('click', async () => {
+    const notation = $('#rule-notation').value.trim();
+    if (!notation) return;
+    try {
+      await api.post('/api/admin/email-rules', {
+        label: $('#rule-label').value.trim() || 'School email format',
+        notation,
+        sample: $('#rule-test').value.trim() || $('#rule-sample').value.trim(),
+      });
+      toast.ok('Email format saved.');
+      $('#rule-clear').click();
+      await refreshAll();
+    } catch (err) {
+      toast.bad(err.message);
     }
-    testInput.addEventListener('input', debounce(runTest, 250));
-
-    host.replaceChildren(
-      el('div', { class: 'stack', style: { gap: '0.4rem' } },
-        el('span', { class: 'pane-label' }, 'Detected format'),
-        tokenRow,
-        el('code', { class: 'mono faint', style: { wordBreak: 'break-all' } }, result.pattern)
-      ),
-      label,
-      el('div', { class: 'test-line' }, testInput, verdict),
-      el('div', { class: 'row-wrap' },
-        el('button', {
-          class: 'btn primary',
-          type: 'button',
-          onclick: async () => {
-            try {
-              await api.post('/api/admin/email-rules', { label: label.value.trim() || 'School email format', tokens: state.ruleTokens, sample });
-              toast.ok('Email format saved.');
-              host.hidden = true;
-              $('#rule-sample').value = '';
-              await refreshAll();
-            } catch (err) {
-              toast.bad(err.message);
-            }
-          },
-        }, 'Save this format'),
-        el('button', { class: 'btn ghost', type: 'button', onclick: () => (host.hidden = true) }, 'Cancel')
-      )
-    );
-  }
+  });
 
   function renderRules() {
+    loadVocabulary();
     const host = $('#rules-body');
     const rules = state.data.emailRules;
     if (!rules.length) {
@@ -1411,6 +1540,7 @@
         el('div', { class: `rule-card ${rule.enabled ? '' : 'off'}` },
           el('div', { class: 'body' },
             el('div', { class: 'lbl' }, rule.label),
+            rule.notation ? el('div', { class: 'pat mono notation' }, rule.notation) : null,
             el('div', { class: 'sum' }, rule.summary),
             rule.sample ? el('div', { class: 'pat mono' }, `example: ${rule.sample}`) : null,
             el('div', { class: 'pat mono' }, rule.pattern)

@@ -330,7 +330,7 @@ router.post('/runners/:id/photo', requireAdmin, (req, res, next) => {
 /* ------------------------------------------------------------------ *
  * Branding
  * ------------------------------------------------------------------ */
-const BRANDING_KEYS = ['system_title', 'system_subtitle', 'allow_self_register', 'require_email_rule'];
+const BRANDING_KEYS = ['system_title', 'system_subtitle', 'allow_self_register', 'require_email_rule', 'allow_abstain'];
 
 router.post('/settings', requireAdmin, (req, res, next) => {
   try {
@@ -388,6 +388,9 @@ function shapeRule(row) {
     id: row.id,
     label: row.label,
     tokens,
+    // Older rules predate the notation column; render it from their tokens so
+    // every rule is editable as text regardless of when it was created.
+    notation: row.notation || emailRules.tokensToNotation(tokens),
     pattern: row.pattern,
     sample: row.sample,
     enabled: !!(row.flags & 1),
@@ -396,32 +399,80 @@ function shapeRule(row) {
   };
 }
 
+/** Resolve whichever form the client sent into a token list. */
+function tokensFromBody(body, fallback) {
+  if (typeof body?.notation === 'string' && body.notation.trim()) return emailRules.parsePattern(body.notation);
+  if (Array.isArray(body?.tokens)) return body.tokens;
+  if (typeof body?.sample === 'string' && body.sample.trim()) return emailRules.inferTokens(body.sample);
+  if (fallback) return fallback;
+  throw students.httpError(400, 'Type a format, for example: string.decimal(6)@laoag.sti.edu.ph');
+}
+
 router.get('/email-rules', requireAdmin, (req, res) => {
   res.json(db.all('SELECT * FROM email_rules ORDER BY sort_order, id').map(shapeRule));
 });
 
-/** Turn one example address into an editable token list. */
-router.post('/email-rules/infer', requireAdmin, (req, res, next) => {
+/** The keyword vocabulary, so the console never hard-codes its own copy. */
+router.get('/email-rules/vocabulary', requireAdmin, (req, res) => {
+  res.json({
+    types: Object.entries(emailRules.VOCAB).map(([keyword, spec]) => ({
+      keyword,
+      label: spec.label,
+      hint: spec.hint,
+      regex: spec.regex,
+    })),
+    examples: [
+      { notation: 'string.decimal(6)@laoag.sti.edu.ph', matches: 'cruz.362890@laoag.sti.edu.ph' },
+      { notation: 'string.alnum@laoag.sti.edu.ph', matches: 'cruz.angelo123@laoag.sti.edu.ph' },
+      { notation: 'string.alnum.decimal@gmail.com', matches: 'cruz.angelo123.99@gmail.com' },
+    ],
+  });
+});
+
+/** Compile the typed notation — used live as the admin types. */
+router.post('/email-rules/parse', requireAdmin, (req, res, next) => {
   try {
-    const tokens = emailRules.inferTokens(req.body?.sample);
-    res.json({ tokens, pattern: emailRules.compileTokens(tokens), summary: emailRules.describeTokens(tokens) });
+    const tokens = emailRules.parsePattern(req.body?.notation);
+    res.json({
+      tokens,
+      notation: emailRules.tokensToNotation(tokens),
+      pattern: emailRules.compileTokens(tokens),
+      summary: emailRules.describeTokens(tokens),
+    });
   } catch (err) {
     next(Object.assign(err, { status: err.status || 400, expose: true }));
   }
 });
 
-/** Live "does this address pass?" check while editing a rule. */
+/** Turn one example address into notation the admin can then edit. */
+router.post('/email-rules/infer', requireAdmin, (req, res, next) => {
+  try {
+    const tokens = emailRules.inferTokens(req.body?.sample);
+    res.json({
+      tokens,
+      notation: emailRules.tokensToNotation(tokens),
+      pattern: emailRules.compileTokens(tokens),
+      summary: emailRules.describeTokens(tokens),
+    });
+  } catch (err) {
+    next(Object.assign(err, { status: err.status || 400, expose: true }));
+  }
+});
+
+/** Live "does this address pass?" check, with a fix when it does not. */
 router.post('/email-rules/test', requireAdmin, (req, res, next) => {
   try {
-    const tokens = req.body?.tokens;
-    const pattern = tokens ? emailRules.compileTokens(tokens) : String(req.body?.pattern || '');
+    const tokens = tokensFromBody(req.body);
+    const pattern = emailRules.compileTokens(tokens);
     const samples = Array.isArray(req.body?.samples) ? req.body.samples : [req.body?.sample].filter(Boolean);
     const regex = new RegExp(pattern, 'i');
-    res.json({
-      pattern,
-      summary: tokens ? emailRules.describeTokens(tokens) : pattern,
-      results: samples.map((sample) => ({ sample, ok: regex.test(String(sample).trim()) })),
+    const results = samples.map((sample) => {
+      const value = String(sample).trim();
+      const ok = regex.test(value);
+      // A bare "rejected" is useless; say which part refused it and what fits.
+      return ok ? { sample: value, ok } : { sample: value, ok, suggestion: emailRules.suggestFix(tokens, value) };
     });
+    res.json({ pattern, notation: emailRules.tokensToNotation(tokens), summary: emailRules.describeTokens(tokens), results });
   } catch (err) {
     next(Object.assign(err, { status: err.status || 400, expose: true }));
   }
@@ -429,15 +480,17 @@ router.post('/email-rules/test', requireAdmin, (req, res, next) => {
 
 router.post('/email-rules', requireAdmin, (req, res, next) => {
   try {
-    const tokens = Array.isArray(req.body?.tokens) ? req.body.tokens : emailRules.inferTokens(req.body?.sample);
+    const tokens = tokensFromBody(req.body);
     const pattern = emailRules.compileTokens(tokens);
+    const notation = emailRules.tokensToNotation(tokens);
     const now = Date.now();
     const order = db.get('SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM email_rules').n || 0;
     const result = db.run(
-      `INSERT INTO email_rules(label, tokens, pattern, sample, flags, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO email_rules(label, tokens, notation, pattern, sample, flags, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       norm.clean(req.body?.label, 80) || 'School email format',
       JSON.stringify(tokens),
+      notation,
       pattern,
       norm.clean(req.body?.sample, 254),
       req.body?.enabled === false ? 0 : 1,
@@ -456,12 +509,13 @@ router.patch('/email-rules/:id', requireAdmin, (req, res, next) => {
   try {
     const row = db.get('SELECT * FROM email_rules WHERE id = ?', Number(req.params.id));
     if (!row) throw students.httpError(404, 'Rule not found.');
-    const tokens = Array.isArray(req.body?.tokens) ? req.body.tokens : JSON.parse(row.tokens);
+    const tokens = tokensFromBody(req.body, JSON.parse(row.tokens));
     const pattern = emailRules.compileTokens(tokens);
     db.run(
-      `UPDATE email_rules SET label = ?, tokens = ?, pattern = ?, sample = ?, flags = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE email_rules SET label = ?, tokens = ?, notation = ?, pattern = ?, sample = ?, flags = ?, updated_at = ? WHERE id = ?`,
       req.body?.label != null ? norm.clean(req.body.label, 80) : row.label,
       JSON.stringify(tokens),
+      emailRules.tokensToNotation(tokens),
       pattern,
       req.body?.sample != null ? norm.clean(req.body.sample, 254) : row.sample,
       req.body?.enabled != null ? (req.body.enabled ? 1 : 0) : row.flags,

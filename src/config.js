@@ -68,6 +68,8 @@ module.exports = {
     ballot_state: '32', // BALLOT.DRAFT
     require_email_rule: '1',
     allow_self_register: '1',
+    // Off by default: the brief specified no abstain option. Admin-togglable per event.
+    allow_abstain: '0',
     results_visible: '0',
   },
 };

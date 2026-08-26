@@ -316,11 +316,18 @@
         } catch {
           /* keep trying */
         }
-      }, 5000);
+      }, 15000);
       return { disconnect: () => clearInterval(timer), emit: () => {}, polling: true };
     }
 
-    const socket = io({ reconnectionDelay: 600, reconnectionDelayMax: 4000, timeout: 8000 });
+    const socket = io({
+      // Try WebSocket first: on a slow link the polling handshake costs several
+      // round trips before the first byte of useful data moves.
+      transports: ['websocket', 'polling'],
+      reconnectionDelay: 800,
+      reconnectionDelayMax: 8000,
+      timeout: 12000,
+    });
     let wasDisconnected = false;
 
     socket.on('connect', () => {
@@ -345,9 +352,54 @@
       if (['connect', 'disconnect', 'reconnect'].includes(event)) continue;
       socket.on(event, handler);
     }
-    const heartbeat = setInterval(() => socket.connected && socket.emit('heartbeat'), 8000);
+    // Socket.IO already pings; this only refreshes the SQL session clock, so it
+    // can be rare. At 8s it was the most frequent traffic in an idle room.
+    const heartbeat = setInterval(() => socket.connected && socket.emit('heartbeat'), 45000);
     window.addEventListener('pagehide', () => clearInterval(heartbeat));
     return socket;
+  }
+
+  /* ---------------- Images ---------------- */
+  /**
+   * Shrink a picture in the browser before it is ever uploaded.
+   *
+   * A phone camera JPEG is commonly 3–5 MB. Nothing here displays one larger
+   * than a few hundred pixels, so sending the original wastes the voter's
+   * upload — the slowest direction on a mobile link — and then wastes it again
+   * on every device that later downloads it.
+   *
+   * Falls back to the untouched file if anything is unsupported.
+   */
+  async function shrinkImage(file, { maxSize = 640, quality = 0.82 } = {}) {
+    if (!file || !file.type?.startsWith('image/')) return file;
+    // SVG and GIF do not survive a canvas round trip (vector / animation).
+    if (file.type === 'image/svg+xml' || file.type === 'image/gif') return file;
+    if (typeof createImageBitmap !== 'function' || typeof HTMLCanvasElement === 'undefined') return file;
+
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
+      // Already small and already compact: leave it alone.
+      if (scale === 1 && file.size < 220 * 1024) {
+        bitmap.close?.();
+        return file;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close?.();
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (!blob || blob.size >= file.size) return file; // no win, keep the original
+      const name = (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+      return new File([blob], name, { type: 'image/jpeg', lastModified: Date.now() });
+    } catch {
+      return file;
+    }
   }
 
   /* ---------------- Misc ---------------- */
@@ -403,5 +455,27 @@
     );
   }
 
-  global.App = { $, $$, el, esc, initials, api, ApiError, toast, modal, confirmDialog, applyTheme, currentTheme, initTheme, store, connect, netBanner, debounce, timeAgo, formatDate, avatarNode };
+  global.App = {
+    $,
+    $$,
+    el,
+    esc,
+    initials,
+    api,
+    ApiError,
+    toast,
+    modal,
+    confirmDialog,
+    applyTheme,
+    currentTheme,
+    initTheme,
+    store,
+    connect,
+    netBanner,
+    debounce,
+    timeAgo,
+    formatDate,
+    avatarNode,
+    shrinkImage,
+  };
 })(window);

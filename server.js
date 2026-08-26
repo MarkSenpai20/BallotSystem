@@ -14,9 +14,11 @@
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const fs = require('node:fs');
 const express = require('express');
 
 const config = require('./src/config');
+const netopt = require('./src/netopt');
 const db = require('./src/db');
 const security = require('./src/security');
 const students = require('./src/services/students');
@@ -39,6 +41,15 @@ if (args.has('--seed-demo')) seedDemo();
 
 const pin = security.ensurePin({ reset: args.has('--reset-pin') });
 security.purgeExpiredSessions();
+
+/* ---- Precompress everything the browser will ask for ---------------- */
+netopt.loadDir(config.PUBLIC_DIR);
+loadSocketClient();
+// HTML is compressed last, after its asset links have been content-stamped.
+for (const name of ['index.html', 'ballot.html', 'admin.html']) {
+  const entry = netopt.assets.get(`/${name}`);
+  if (entry) netopt.addAsset(`/${name}`, Buffer.from(netopt.versionHtml(entry.raw.toString('utf8')), 'utf8'), 'text/html; charset=utf-8', { immutable: false });
+}
 
 if (args.has('--show-pin')) {
   process.stdout.write(`\nAdmin PIN: ${pin}\n\n`);
@@ -73,6 +84,8 @@ app.use((req, res, next) => {
 });
 
 /* ---- API ----------------------------------------------------------- */
+// JSON responses are compressed before the routes ever see res.json().
+app.use('/api', netopt.compressJson);
 app.use('/api', authRoutes.router);
 app.use('/api', voterRoutes.router);
 app.use('/api/admin', adminRoutes.router);
@@ -82,26 +95,43 @@ app.get('/api/health', (req, res) => {
 });
 
 /* ---- Static -------------------------------------------------------- */
+// Precompressed, content-hashed assets (CSS/JS/SVG + the Socket.IO client).
+app.use(netopt.serveAssets);
+
 app.use(
   '/uploads',
   express.static(config.UPLOAD_DIR, {
-    maxAge: '1h',
+    // Upload filenames carry a timestamp and random suffix, so a URL's bytes
+    // never change: a photo is downloaded once per device, ever.
+    immutable: true,
+    maxAge: '365d',
     setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
   })
 );
-app.use(
-  express.static(config.PUBLIC_DIR, {
-    extensions: ['html'],
-    setHeaders: (res, filePath) => {
-      // HTML must never be cached, or a refresh could restore a stale ballot.
-      if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-store');
-    },
-  })
-);
+// index:false is load-bearing — with the default directory index, this handler
+// would answer "/" from disk and quietly bypass the compressed page() below.
+app.use(express.static(config.PUBLIC_DIR, { index: false }));
 
+/**
+ * Pages are served from memory with their asset links content-stamped, and are
+ * themselves never cached — a refresh must always reach the current ballot.
+ */
 const page = (name) => (req, res) => {
+  const entry = netopt.assets.get(`/${name}`);
   res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(config.PUBLIC_DIR, name));
+  if (!entry) return res.sendFile(path.join(config.PUBLIC_DIR, name));
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Vary', 'Accept-Encoding');
+  const accept = String(req.headers['accept-encoding'] || '').toLowerCase();
+  if (entry.br && accept.includes('br')) {
+    res.setHeader('Content-Encoding', 'br');
+    return res.end(entry.br);
+  }
+  if (entry.gzip && accept.includes('gzip')) {
+    res.setHeader('Content-Encoding', 'gzip');
+    return res.end(entry.gzip);
+  }
+  res.end(entry.raw);
 };
 app.get('/', page('index.html'));
 app.get('/ballot', page('ballot.html'));
@@ -166,6 +196,30 @@ process.on('unhandledRejection', (err) => {
   console.error('[unhandled]', err);
 });
 
+/**
+ * Serve the MINIFIED Socket.IO client from our own compressed cache.
+ *
+ * Socket.IO's built-in `serveClient` hands out the 156 KB development build
+ * uncompressed — on a slow link that single file was more than half of
+ * everything a voter downloaded. The minified build is 47 KB, and ~14 KB once
+ * compressed. Only the file server is disabled; the transport is untouched.
+ */
+function loadSocketClient() {
+  try {
+    // socket.io's package "exports" map does not expose client-dist, so resolve
+    // the package root and walk to the file rather than require.resolve()-ing it.
+    const pkg = path.dirname(require.resolve('socket.io/package.json'));
+    const file = path.join(pkg, 'client-dist', 'socket.io.min.js');
+    if (!fs.existsSync(file)) throw new Error('client build missing');
+    // Served from /vendor/, NOT /socket.io/: Socket.IO's engine claims that
+    // whole prefix for its transport and answers anything else there with
+    // "Transport unknown".
+    netopt.addAsset('/vendor/socket.io.min.js', fs.readFileSync(file), 'text/javascript; charset=utf-8');
+  } catch (err) {
+    console.warn('  Could not preload the Socket.IO client:', err.message);
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * Terminal banner — this is where the admin PIN comes from
  * ------------------------------------------------------------------ */
@@ -200,6 +254,14 @@ function printBanner(adminPin, port) {
   console.log(`├${line}┤`);
   console.log(`│ ${pad(`Ballot state     ${state.flags.join(' | ') || 'IDLE'}  ${state.binary}`)} │`);
   console.log(`│ ${pad(`Database         ${path.relative(process.cwd(), config.DB_FILE)}`)} │`);
+
+  // A voter on a weak link cares about exactly one number.
+  const voterPages = ['/index.html', '/css/base.css', '/css/auth.css', '/js/common.js', '/js/auth.js', '/assets/logo.svg', '/ballot.html', '/css/ballot.css', '/js/ballot.js', '/vendor/socket.io.min.js'];
+  const weight = netopt.weigh(voterPages);
+  const kb = (n) => (n / 1024).toFixed(0) + ' KB';
+  console.log(`├${line}┤`);
+  console.log(`│ ${pad(`First visit      ${kb(weight.wire)} compressed  (${kb(weight.raw)} raw)`)} │`);
+  console.log(`│ ${pad('Return visit     ~2 KB — assets are cached for a year')} │`);
   console.log(`└${line}┘\n`);
 }
 
@@ -210,31 +272,22 @@ function printBanner(adminPin, port) {
 function seedDefaultEmailRule() {
   const existing = db.get('SELECT COUNT(*) AS n FROM email_rules').n;
   if (existing > 0) return;
-  const tokens = [
-    { t: 'string' },
-    { t: 'literal', v: '.' },
-    { t: 'digits', n: 6 },
-    { t: 'literal', v: '@' },
-    { t: 'string' },
-    { t: 'literal', v: '.' },
-    { t: 'string' },
-    { t: 'literal', v: '.' },
-    { t: 'string' },
-    { t: 'literal', v: '.' },
-    { t: 'string' },
-  ];
+  // The format from the brief, written in the notation the console now uses.
+  const notation = 'string.decimal(6)@laoag.sti.edu.ph';
+  const tokens = emailRules.parsePattern(notation);
   const now = Date.now();
   db.run(
-    `INSERT INTO email_rules(label, tokens, pattern, sample, flags, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 1, 0, ?, ?)`,
+    `INSERT INTO email_rules(label, tokens, notation, pattern, sample, flags, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)`,
     'STI school email',
     JSON.stringify(tokens),
+    notation,
     emailRules.compileTokens(tokens),
     'cruz.362890@laoag.sti.edu.ph',
     now,
     now
   );
-  console.log('  Seeded the default email format:', emailRules.describeTokens(tokens));
+  console.log('  Seeded the default email format:', notation);
 }
 
 function seedDemo() {

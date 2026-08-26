@@ -12,7 +12,7 @@
 */
 (function () {
   'use strict';
-  const { $, $$, el, api, toast, modal, confirmDialog, applyTheme, currentTheme, initTheme, store, connect, debounce, avatarNode } = App;
+  const { $, $$, el, api, toast, modal, confirmDialog, applyTheme, currentTheme, initTheme, store, connect, debounce, avatarNode, shrinkImage } = App;
 
   const LOCAL_KEY = 'ballot.draft';
   const state = {
@@ -21,6 +21,9 @@
     ballotState: null,
     /** positionId -> [runnerId, …] */
     selections: {},
+    /** positionIds the voter deliberately declined (only when the event allows it) */
+    abstained: new Set(),
+    allowAbstain: false,
     activePosition: null,
     submitted: false,
     stationResetMs: 25000,
@@ -49,6 +52,7 @@
     state.student = session.student;
     state.ballot = session.ballot;
     state.ballotState = session.state;
+    state.allowAbstain = !!session.ballot?.allowAbstain;
     state.stationResetMs = session.stationResetMs || 25000;
 
     applyTheme(session.student.theme || currentTheme());
@@ -95,6 +99,12 @@
       $('#app-subtitle').textContent = config.subtitle || '';
       if (config.logo) $('#app-logo').src = config.logo;
       $('#ballot-heading').textContent = 'Cast your ballot';
+      const note = $('#abstain-note');
+      if (note) {
+        note.textContent = state.allowAbstain
+          ? 'Every position must be decided — choose a candidate, or tap Abstain.'
+          : 'Every position must have a choice — abstaining is not allowed.';
+      }
     } catch {
       /* branding is cosmetic — never block voting on it */
     }
@@ -128,9 +138,12 @@
       if (keep.length) valid[String(position.id)] = keep;
     }
     state.selections = valid;
+    const live = new Set(state.ballot.positions.map((p) => p.id));
+    state.abstained = new Set((chosen.abstained || []).map(Number).filter((id) => live.has(id)));
+    if (!state.allowAbstain) state.abstained.clear();
     state.activePosition = chosen.activePosition ?? null;
 
-    const count = Object.keys(valid).length;
+    const count = Object.keys(valid).length + state.abstained.size;
     if (count) {
       setTimeout(() => toast.ok(`Welcome back — ${count} choice${count === 1 ? '' : 's'} restored.`), 400);
     }
@@ -211,9 +224,15 @@
   function buildPanel(position) {
     const grid = el('div', { class: 'runner-grid' });
     for (const runner of position.runners) grid.append(buildCard(position, runner));
+    if (state.allowAbstain) grid.append(buildAbstainCard(position));
 
-    const note =
-      position.maxChoices > 1 ? `Choose ${position.maxChoices} candidates` : 'Choose one candidate';
+    const note = state.allowAbstain
+      ? position.maxChoices > 1
+        ? `Choose ${position.maxChoices} candidates, or abstain`
+        : 'Choose one candidate, or abstain'
+      : position.maxChoices > 1
+        ? `Choose ${position.maxChoices} candidates`
+        : 'Choose one candidate';
 
     return el(
       'section',
@@ -265,6 +284,52 @@
     return el('article', { class: 'runner-card', dataset: { runnerId: String(runner.id), positionId: String(position.id) } }, banner, pick);
   }
 
+  /**
+   * The abstain option is a real, deliberate choice on the ballot -- never just
+   * "leave it blank". A blank card cannot tell the difference between declining
+   * and forgetting; this can, and the server records it as a decision.
+   */
+  function buildAbstainCard(position) {
+    const on = state.abstained.has(position.id);
+    return el(
+      'article',
+      { class: `runner-card abstain-card ${on ? 'selected' : ''}`, dataset: { abstainFor: String(position.id) } },
+      el(
+        'button',
+        {
+          class: 'abstain-pick',
+          type: 'button',
+          'aria-pressed': String(on),
+          onclick: () => toggleAbstain(position),
+        },
+        el('span', { class: 'abstain-mark', 'aria-hidden': 'true' }, '⊘'),
+        el('span', { class: 'abstain-title' }, 'Abstain'),
+        el('span', { class: 'abstain-sub' }, `No choice for ${position.title}`),
+        el('span', { class: 'pick-cta' }, el('span', { class: 'box' }, '✓'), el('span', { class: 'pick-label' }, on ? 'Abstaining' : 'Tap to abstain'))
+      )
+    );
+  }
+
+  function toggleAbstain(position) {
+    if (state.submitted) return;
+    if (!state.ballotState?.votingAllowed) {
+      toast.warn(state.ballotState?.paused ? 'Voting is paused right now.' : 'The ballot is not open.');
+      return;
+    }
+    const key = String(position.id);
+    if (state.abstained.has(position.id)) {
+      state.abstained.delete(position.id);
+    } else {
+      // Abstaining and choosing are mutually exclusive.
+      state.abstained.add(position.id);
+      delete state.selections[key];
+    }
+    state.activePosition = position.id;
+    paintPosition(position);
+    updateProgress();
+    persist();
+  }
+
   /* ================================================================== *
    * Choosing
    * ================================================================== */
@@ -276,6 +341,7 @@
     }
 
     const key = String(position.id);
+    state.abstained.delete(position.id);
     const current = state.selections[key] || [];
     const already = current.includes(runner.id);
 
@@ -300,10 +366,11 @@
 
   function paintPosition(position) {
     const chosen = state.selections[String(position.id)] || [];
+    const abstained = state.abstained.has(position.id);
     const panel = document.getElementById(`pos-${position.id}`);
     if (!panel) return;
 
-    $$('.runner-card', panel).forEach((card) => {
+    $$('.runner-card[data-runner-id]', panel).forEach((card) => {
       const id = Number(card.dataset.runnerId);
       const on = chosen.includes(id);
       card.classList.toggle('selected', on);
@@ -312,22 +379,45 @@
       $('.pick-label', pick).textContent = on ? 'Your choice' : 'Tap to choose';
     });
 
-    const complete = chosen.length === position.maxChoices;
+    const abstainCard = $(`[data-abstain-for="${position.id}"]`, panel);
+    if (abstainCard) {
+      abstainCard.classList.toggle('selected', abstained);
+      const pick = $('.abstain-pick', abstainCard);
+      pick.setAttribute('aria-pressed', String(abstained));
+      $('.pick-label', pick).textContent = abstained ? 'Abstaining' : 'Tap to abstain';
+    }
+
+    const complete = abstained || chosen.length === position.maxChoices;
     const badge = $(`[data-chosen-badge="${position.id}"]`);
     if (badge) {
-      badge.textContent = complete ? 'Chosen' : chosen.length ? `${chosen.length} of ${position.maxChoices}` : 'Not chosen';
-      badge.className = `badge ${complete ? 'accent' : ''}`;
+      badge.textContent = abstained
+        ? 'Abstained'
+        : complete
+          ? 'Chosen'
+          : chosen.length
+            ? `${chosen.length} of ${position.maxChoices}`
+            : 'Not chosen';
+      badge.className = `badge ${abstained ? 'muted-badge' : complete ? 'accent' : ''}`;
     }
     const tab = $(`.pos-tab[data-position-id="${position.id}"]`);
-    if (tab) tab.classList.toggle('done', complete);
+    if (tab) {
+      tab.classList.toggle('done', complete);
+      tab.classList.toggle('abstained', abstained);
+    }
   }
 
   function repaintAll() {
     for (const position of state.ballot.positions) paintPosition(position);
   }
 
+  /** A position is decided when it has its full pick OR a deliberate abstention. */
+  function isDecided(position) {
+    if (state.abstained.has(position.id)) return true;
+    return (state.selections[String(position.id)] || []).length === position.maxChoices;
+  }
+
   function completedCount() {
-    return state.ballot.positions.filter((position) => (state.selections[String(position.id)] || []).length === position.maxChoices).length;
+    return state.ballot.positions.filter(isDecided).length;
   }
 
   function updateProgress() {
@@ -342,9 +432,14 @@
     const ready = total > 0 && done === total && state.ballotState?.votingAllowed;
     $('#action-review').disabled = !ready;
     $('#review-btn').disabled = !ready;
+    const abstaining = state.abstained.size;
     $('#end-summary').textContent = ready
-      ? 'All positions have a choice. Review them before submitting.'
-      : `Choose a candidate for every position — ${total - done} still to go.`;
+      ? abstaining
+        ? `Every position is decided (${abstaining} abstained). Review before submitting.`
+        : 'All positions have a choice. Review them before submitting.'
+      : state.allowAbstain
+        ? `Choose a candidate or abstain for every position — ${total - done} still to go.`
+        : `Choose a candidate for every position — ${total - done} still to go.`;
     $('#pane-progress').textContent = `${done} of ${total} positions`;
   }
 
@@ -353,6 +448,7 @@
     const payload = {
       studentId: state.student.id,
       selections: state.selections,
+      abstained: [...state.abstained],
       activePosition: state.activePosition,
       stage: 'voting',
       savedAt: Date.now(),
@@ -413,7 +509,7 @@
   async function openReview() {
     let review;
     try {
-      review = await api.post('/api/review', { selections: state.selections });
+      review = await api.post('/api/review', { selections: state.selections, abstained: [...state.abstained] });
     } catch (err) {
       toast.bad(err.message);
       return;
@@ -421,13 +517,26 @@
 
     const list = el('div', { class: 'review-list' });
     for (const item of review.positions) {
+      if (item.abstained) {
+        list.append(
+          el('div', { class: 'review-item abstained' },
+            el('span', { class: 'abstain-mark', 'aria-hidden': 'true' }, '⊘'),
+            el('div', { class: 'stack', style: { gap: '0.1rem' } },
+              el('span', { class: 'rv-pos' }, item.title),
+              el('span', { class: 'rv-name' }, 'Abstained'),
+              el('span', { class: 'rv-meta' }, 'You chose not to vote for this position.')
+            )
+          )
+        );
+        continue;
+      }
       if (!item.complete) {
         list.append(
           el('div', { class: 'review-item missing' },
             el('div', { class: 'stack', style: { gap: '0.1rem' } },
               el('span', { class: 'rv-pos' }, item.title),
               el('span', { class: 'rv-name' }, 'No choice made'),
-              el('span', { class: 'rv-meta' }, 'Abstaining is not allowed — go back and choose.')
+              el('span', { class: 'rv-meta' }, review.allowAbstain ? 'Choose a candidate, or tick Abstain.' : 'Abstaining is not allowed — go back and choose.')
             )
           )
         );
@@ -450,6 +559,13 @@
     const body = el('div', {});
     if (!review.ok) {
       body.append(el('div', { class: 'review-warn' }, `${review.missing} position${review.missing === 1 ? '' : 's'} still need a choice.`));
+    } else if (review.abstained === review.positions.length && review.positions.length) {
+      body.append(el('div', { class: 'review-warn' }, `You are abstaining on all ${review.positions.length} position(s). Nothing will be counted for you.`));
+    } else if (review.abstained) {
+      body.append(
+        el('p', { class: 'muted', style: { marginBottom: '0.9rem' } },
+          `These are your choices. You are abstaining on ${review.abstained} position(s). Once submitted, your ballot cannot be changed.`)
+      );
     } else {
       body.append(el('p', { class: 'muted', style: { marginBottom: '0.9rem' } }, 'These are the candidates you are voting for. Once submitted, your ballot cannot be changed.'));
     }
@@ -486,9 +602,11 @@
   }
 
   async function submitBallot() {
+    // Abstained positions are sent with an EMPTY runner list -- they must still
+    // appear, because that is what tells the server the position was decided.
     const selections = state.ballot.positions
       .map((position) => ({ positionId: position.id, runnerIds: state.selections[String(position.id)] || [] }))
-      .filter((entry) => entry.runnerIds.length);
+      .filter((entry) => entry.runnerIds.length || state.abstained.has(entry.positionId));
 
     try {
       const result = await api.post('/api/submit', { selections });
@@ -500,12 +618,15 @@
           receipt: result.receipt,
           castAt: result.castAt,
           entries: result.positions.flatMap((position) =>
-            position.runners.map((runner) => ({
-              position: position.title,
-              runner: runner.fullName,
-              course: runner.course,
-              year_level: runner.yearLevel,
-            }))
+            position.abstained
+              ? [{ position: position.title, runner: '', course: '', year_level: '', abstained: 1 }]
+              : position.runners.map((runner) => ({
+                  position: position.title,
+                  runner: runner.fullName,
+                  course: runner.course,
+                  year_level: runner.yearLevel,
+                  abstained: 0,
+                }))
           ),
         },
         { auto: true }
@@ -542,8 +663,8 @@
         el('div', { class: 'receipt-row' },
           el('div', { class: 'stack', style: { gap: '0.1rem' } },
             el('span', { class: 'pos' }, entry.position),
-            el('span', { class: 'who' }, entry.runner),
-            el('span', { class: 'faint' }, [entry.course, entry.year_level].filter(Boolean).join(' · '))
+            el('span', { class: entry.abstained ? 'who abstained-text' : 'who' }, entry.abstained ? 'Abstained' : entry.runner),
+            el('span', { class: 'faint' }, entry.abstained ? 'no choice made' : [entry.course, entry.year_level].filter(Boolean).join(' · '))
           )
         )
       );
@@ -603,7 +724,24 @@
    * Ballot state / curtain
    * ================================================================== */
   function applyBallotState(next) {
+    const prevAbstain = state.allowAbstain;
     state.ballotState = next;
+
+    // The admin can flip the abstain rule mid-event. Rebuild the ballot so the
+    // Abstain options appear or disappear without anyone reloading.
+    if (typeof next.allowAbstain === 'boolean' && next.allowAbstain !== prevAbstain) {
+      state.allowAbstain = next.allowAbstain;
+      if (!state.allowAbstain && state.abstained.size) {
+        state.abstained.clear();
+        toast.warn('Abstaining was turned off. Please choose a candidate for every position.', 7000);
+      } else if (state.allowAbstain) {
+        toast.ok('You may now abstain on any position.', 6000);
+      }
+      if (!state.submitted && state.ballot?.positions?.length) {
+        renderBallot();
+        persist();
+      }
+    }
     const pill = $('#state-pill');
     const text = $('#state-text');
     pill.className = 'state-pill';
@@ -667,6 +805,8 @@
         try {
           const fresh = await api.get('/api/ballot');
           state.ballot = fresh;
+          state.allowAbstain = !!fresh.allowAbstain;
+          if (!state.allowAbstain) state.abstained.clear();
           renderBallot();
           repaintAll();
           toast.warn('The ballot was updated by the administrator.');
@@ -681,12 +821,14 @@
         resetTimer = null;
         store.remove(LOCAL_KEY);
         state.selections = {};
+        state.abstained = new Set();
         state.submitted = false;
         try {
           const session = await api.get('/api/session');
           if (!session.authenticated) return location.replace('/');
           state.ballot = session.ballot;
           state.ballotState = session.state;
+          state.allowAbstain = !!session.ballot?.allowAbstain;
           $('#done-screen').hidden = true;
           $('#pane-status').textContent = 'Ready to vote';
           $('#pane-status').classList.remove('voted');
@@ -789,9 +931,12 @@
   $('#avatar-input').addEventListener('change', async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (file.size > 4 * 1024 * 1024) return toast.bad('That image is larger than 4 MB.');
+    // Resized in the browser, not on the server: it saves the voter's upload
+    // too, which is the slower direction on a mobile connection.
+    const small = await shrinkImage(file, { maxSize: 512 });
+    if (small.size > 4 * 1024 * 1024) return toast.bad('That image is larger than 4 MB.');
     const form = new FormData();
-    form.append('avatar', file);
+    form.append('avatar', small);
     try {
       const result = await api.upload('/api/profile/avatar', form);
       state.student.avatar = result.avatar;
@@ -817,7 +962,7 @@
 
   /* ---- logout ---- */
   $('#logout').addEventListener('click', async () => {
-    const hasWork = !state.submitted && Object.keys(state.selections).length > 0;
+    const hasWork = !state.submitted && (Object.keys(state.selections).length > 0 || state.abstained.size > 0);
     const ok = await confirmDialog({
       title: 'Log out of this session?',
       message: hasWork
@@ -842,7 +987,7 @@
    * ================================================================== */
   window.addEventListener('beforeunload', (event) => {
     if (state.submitted) return;
-    if (!Object.keys(state.selections).length) return;
+    if (!Object.keys(state.selections).length && !state.abstained.size) return;
     persist.flush?.();
     event.preventDefault();
     event.returnValue = '';
@@ -851,16 +996,17 @@
   // A tab going to the background is the most common "closed by accident"
   // precursor — flush the draft immediately rather than waiting on the debounce.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && !state.submitted && Object.keys(state.selections).length) {
+    if (document.visibilityState === 'hidden' && !state.submitted && (Object.keys(state.selections).length || state.abstained.size)) {
       store.set(LOCAL_KEY, {
         studentId: state.student?.id,
         selections: state.selections,
+        abstained: [...state.abstained],
         activePosition: state.activePosition,
         savedAt: Date.now(),
       });
       navigator.sendBeacon?.(
         '/api/draft',
-        new Blob([JSON.stringify({ selections: state.selections, activePosition: state.activePosition, stage: 'voting' })], {
+        new Blob([JSON.stringify({ selections: state.selections, abstained: [...state.abstained], activePosition: state.activePosition, stage: 'voting' })], {
           type: 'application/json',
         })
       );

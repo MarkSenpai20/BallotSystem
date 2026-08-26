@@ -36,6 +36,14 @@ function votingAllowed(state = getState()) {
   return bits.has(state, BALLOT.OPEN) && !bits.hasAny(state, BALLOT_BLOCKING);
 }
 
+/**
+ * May voters leave a position blank? Off by default; the admin turns it on per
+ * voting event. Read fresh on every submission so a change takes effect at once.
+ */
+function abstainAllowed() {
+  return db.getSetting('allow_abstain', '0') === '1';
+}
+
 function stateInfo(state = getState()) {
   const info = {
     mask: state,
@@ -49,6 +57,7 @@ function stateInfo(state = getState()) {
     draft: bits.has(state, BALLOT.DRAFT),
     cancelled: bits.has(state, BALLOT.CANCELLED),
     votingAllowed: votingAllowed(state),
+    allowAbstain: abstainAllowed(),
   };
   // The console and the server must never disagree about which buttons work,
   // so the server publishes the availability of every action and the UI simply
@@ -458,6 +467,7 @@ function ballotPayload(student = null) {
     requiredMask: requiredMask().toHex(),
     votedMask: voted.toHex(),
     totalPositions: groups.length,
+    allowAbstain: abstainAllowed(),
   };
 }
 
@@ -483,6 +493,7 @@ function submitBallot(studentId, selections) {
   const groups = votablePositions();
   const byId = new Map(groups.map((entry) => [entry.position.id, entry]));
   const required = bits.BitMask.fromBits(groups.map((entry) => entry.position.bit_index));
+  const allowAbstain = abstainAllowed();
 
   // --- validate the shape of the submission before touching the database ---
   const submit = new bits.BitMask();
@@ -493,7 +504,13 @@ function submitBallot(studentId, selections) {
 
     const runnerIds = [...new Set((selection.runnerIds || []).map(Number).filter(Boolean))];
     const need = entry.position.max_choices;
-    if (runnerIds.length !== need) {
+
+    if (allowAbstain) {
+      // Blank is a legitimate answer; anything else must still fit the seat count.
+      if (runnerIds.length > need) {
+        throw httpError(400, `You may choose at most ${need} candidate(s) for ${entry.position.title}.`);
+      }
+    } else if (runnerIds.length !== need) {
       throw httpError(
         400,
         need === 1
@@ -512,11 +529,19 @@ function submitBallot(studentId, selections) {
     normalised.push({ position: entry.position, runnerIds });
   }
 
-  // --- no abstaining: the submitted mask must cover every required bit ---
+  // --- every position must be DECIDED, whether that decision is a candidate or
+  // an abstention. The mask covering `required` is what guarantees a ballot is
+  // finalised in one submission, so nobody can "abstain" now and quietly come
+  // back to vote in that race later.
   if (!submit.contains(required)) {
     const missing = required.without(submit).bits();
     const names = groups.filter((entry) => missing.includes(entry.position.bit_index)).map((entry) => entry.position.title);
-    throw httpError(400, `You still need to choose for: ${names.join(', ')}. Abstaining is not allowed.`);
+    throw httpError(
+      400,
+      allowAbstain
+        ? `Your ballot is missing: ${names.join(', ')}. Choose a candidate or tick "Abstain" for each one.`
+        : `You still need to choose for: ${names.join(', ')}. Abstaining is not allowed.`
+    );
   }
 
   // --- the atomic part ---
@@ -540,6 +565,18 @@ function submitBallot(studentId, selections) {
     let prevHash = security.lastChainHash();
 
     for (const { position, runnerIds } of normalised) {
+      if (runnerIds.length === 0) {
+        // An abstention carries no hash-chain entry: there is no vote to protect,
+        // only a decision to record so the position cannot be revisited.
+        db.run(
+          'INSERT INTO abstentions(student_id, position_id, cast_at, receipt) VALUES (?, ?, ?, ?)',
+          student.id,
+          position.id,
+          now,
+          receipt
+        );
+        continue;
+      }
       for (const runnerId of runnerIds) {
         const payload = { s: student.id, p: position.id, r: runnerId, t: now };
         const hash = security.chainHash(prevHash, payload);
@@ -579,6 +616,7 @@ function submitBallot(studentId, selections) {
       positions: normalised.map(({ position, runnerIds }) => ({
         positionId: position.id,
         title: position.title,
+        abstained: runnerIds.length === 0,
         runners: runnerIds.map((id) => {
           const runner = db.get('SELECT full_name, course, year_level FROM runners WHERE id = ?', id);
           return { id, fullName: runner?.full_name || '', course: runner?.course || '', yearLevel: runner?.year_level || '' };
@@ -591,13 +629,20 @@ function submitBallot(studentId, selections) {
 /** What a voter already cast — shown on the "you have voted" screen. */
 function receiptFor(studentId) {
   const rows = db.all(
-    `SELECT v.id, v.receipt, v.cast_at, p.title AS position, p.sort_order,
-            r.full_name AS runner, r.course, r.year_level
+    `SELECT v.receipt, v.cast_at, p.title AS position, p.sort_order, p.id AS pid,
+            r.full_name AS runner, r.course, r.year_level, 0 AS abstained
      FROM votes v
      JOIN positions p ON p.id = v.position_id
      JOIN runners  r ON r.id = v.runner_id
      WHERE v.student_id = ?
-     ORDER BY p.sort_order, p.id`,
+     UNION ALL
+     SELECT a.receipt, a.cast_at, p.title AS position, p.sort_order, p.id AS pid,
+            '' AS runner, '' AS course, '' AS year_level, 1 AS abstained
+     FROM abstentions a
+     JOIN positions p ON p.id = a.position_id
+     WHERE a.student_id = ?
+     ORDER BY sort_order, pid`,
+    studentId,
     studentId
   );
   if (!rows.length) return null;
@@ -642,6 +687,7 @@ function clearAllVotes() {
   const before = db.get('SELECT COUNT(*) AS n FROM votes').n;
   db.tx(() => {
     db.run('DELETE FROM votes');
+    db.run('DELETE FROM abstentions');
     db.run('DELETE FROM drafts');
     db.run(
       'UPDATE students SET voted_mask = ?, flags = (flags & ~?), updated_at = ?',
@@ -663,11 +709,14 @@ function clearAllVotes() {
 function clearVotesFor(studentId) {
   const student = db.get('SELECT * FROM students WHERE id = ?', studentId);
   if (!student) throw httpError(404, 'Student not found.');
-  const before = db.get('SELECT COUNT(*) AS n FROM votes WHERE student_id = ?', studentId).n;
+  const before =
+    db.get('SELECT COUNT(*) AS n FROM votes WHERE student_id = ?', studentId).n +
+    db.get('SELECT COUNT(*) AS n FROM abstentions WHERE student_id = ?', studentId).n;
   if (!before) throw httpError(409, `${student.full_name} has not cast a ballot yet.`);
 
   db.tx(() => {
     db.run('DELETE FROM votes WHERE student_id = ?', studentId);
+    db.run('DELETE FROM abstentions WHERE student_id = ?', studentId);
     db.run('DELETE FROM drafts WHERE student_id = ?', studentId);
     db.run(
       'UPDATE students SET voted_mask = ?, flags = (flags & ~?), updated_at = ? WHERE id = ?',
@@ -706,6 +755,7 @@ function results() {
       position.id
     );
     const total = rows.reduce((sum, row) => sum + row.votes, 0);
+    const abstentions = db.get('SELECT COUNT(*) AS n FROM abstentions WHERE position_id = ?', position.id).n;
     const seats = position.max_choices;
 
     // Winners are the top `seats` candidates with at least one vote — not just
@@ -727,6 +777,7 @@ function results() {
       bitIndex: position.bit_index,
       maxChoices: seats,
       totalVotes: total,
+      abstentions,
       tie,
       winners: winners.map((row) => ({ id: row.id, fullName: row.full_name, votes: row.votes })),
       runners: rows.map((row) => ({
@@ -749,12 +800,14 @@ function turnout() {
   const voted = db.get('SELECT COUNT(*) AS n FROM students WHERE (flags & ?) <> 0', ACCOUNT.VOTED_ALL).n;
   const partial = db.get('SELECT COUNT(*) AS n FROM students WHERE (flags & ?) <> 0 AND (flags & ?) = 0', ACCOUNT.VOTED_ANY, ACCOUNT.VOTED_ALL).n;
   const totalVotes = db.get('SELECT COUNT(*) AS n FROM votes').n;
+  const totalAbstentions = db.get('SELECT COUNT(*) AS n FROM abstentions').n;
   return {
     totalStudents,
     voted,
     partial,
     notVoted: Math.max(0, totalStudents - voted - partial),
     totalVotes,
+    totalAbstentions,
     percent: totalStudents ? Math.round((voted / totalStudents) * 1000) / 10 : 0,
   };
 }
@@ -765,6 +818,7 @@ module.exports = {
   stateInfo,
   available,
   votingAllowed,
+  abstainAllowed,
   transition,
   assertEditable,
   listPositions,

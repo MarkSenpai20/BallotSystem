@@ -45,6 +45,7 @@ router.get('/public-config', (req, res) => {
     subtitle: settings.system_subtitle || '',
     logo: settings.logo_path || '',
     allowSelfRegister: settings.allow_self_register === '1',
+    allowAbstain: settings.allow_abstain === '1',
     emailRules: students.enabledEmailRules().map((rule) => ({ id: rule.id, label: rule.label })),
     state: ballot.stateInfo(),
     stationResetMs: STATION_RESET_MS,

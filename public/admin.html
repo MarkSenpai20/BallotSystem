@@ -89,6 +89,7 @@
           <div>
             <h2 class="panel-title">Ballot control</h2>
             <p class="faint" id="control-help">The ballot has not been opened yet.</p>
+            <p class="faint" id="abstain-status" style="margin-top:0.25rem"></p>
           </div>
           <code class="mono state-binary" id="state-binary">—</code>
         </div>
@@ -291,6 +292,8 @@ Maria Santos,Mark Villanueva,</pre>
             <hr class="divider">
             <label class="check"><input type="checkbox" id="set-selfreg"><span><strong>Allow students to register themselves</strong><br><span class="faint">Turn off to accept only imported accounts.</span></span></label>
             <label class="check"><input type="checkbox" id="set-requirerule"><span><strong>Require a matching email format</strong><br><span class="faint">Registrations are rejected unless the email matches a rule below.</span></span></label>
+            <label class="check"><input type="checkbox" id="set-abstain"><span><strong>Allow abstaining</strong><br><span class="faint">Adds an <em>Abstain</em> option to every position so a voter may decline a race. Off by default — every position must then have a choice.</span></span></label>
+            <p class="faint" id="abstain-note" hidden></p>
 
             <button class="btn primary" id="save-settings" type="button">Save identity</button>
           </div>
@@ -299,20 +302,51 @@ Maria Santos,Mark Villanueva,</pre>
         <div class="panel">
           <h2 class="panel-title">Valid email formats</h2>
           <p class="faint" style="margin:0.35rem 0 0.9rem">
-            Paste one real address and the format is worked out for you — for example
-            <code class="mono">cruz.362890@laoag.sti.edu.ph</code> becomes
-            <em>String + “.” + 6 integers + “@” + String + “.” + String + “.” + String + “.” + String</em>.
+            Write the shape of the address using type keywords. Anything that is not a
+            keyword — <code class="mono">.</code>, <code class="mono">@</code>,
+            <code class="mono">laoag.sti.edu.ph</code> — is taken literally.
           </p>
 
           <div class="field">
-            <label for="rule-sample">Example address</label>
-            <div class="row" style="gap:0.5rem">
-              <input class="input" id="rule-sample" placeholder="cruz.362890@laoag.sti.edu.ph">
-              <button class="btn brand" id="rule-infer" type="button">Read format</button>
-            </div>
+            <label for="rule-notation">Email format</label>
+            <input class="input mono" id="rule-notation" spellcheck="false" autocapitalize="off" autocomplete="off"
+                   placeholder="string.decimal(6)@laoag.sti.edu.ph">
+            <div class="token-row" id="vocab-chips" aria-label="Insert a type keyword"></div>
+            <p class="field-hint">
+              Add a length in brackets: <code class="mono">decimal(6)</code> means exactly six digits,
+              <code class="mono">decimal(4,8)</code> between four and eight.
+            </p>
+            <p class="field-error" id="rule-error"></p>
           </div>
 
-          <div id="rule-builder" class="rule-builder" hidden></div>
+          <div id="rule-compiled" class="rule-builder" hidden></div>
+
+          <div class="field">
+            <label for="rule-test">Try an address against it</label>
+            <input class="input" id="rule-test" placeholder="cruz.angelo123@laoag.sti.edu.ph" autocomplete="off">
+            <div id="rule-verdict"></div>
+          </div>
+
+          <div class="field">
+            <label for="rule-label">Name this format</label>
+            <input class="input" id="rule-label" maxlength="80" placeholder="STI school email">
+          </div>
+
+          <div class="row-wrap">
+            <button class="btn primary" id="rule-save" type="button" disabled>Save this format</button>
+            <button class="btn ghost" id="rule-clear" type="button">Clear</button>
+          </div>
+
+          <details class="hint-box">
+            <summary>Not sure of the shape? Start from a real address</summary>
+            <div class="hint-body">
+              <div class="row" style="gap:0.5rem">
+                <input class="input" id="rule-sample" placeholder="cruz.362890@laoag.sti.edu.ph" autocomplete="off">
+                <button class="btn brand" id="rule-infer" type="button">Read it</button>
+              </div>
+              <p class="faint">This only fills the format box above — you can edit it afterwards.</p>
+            </div>
+          </details>
 
           <hr class="divider">
           <div id="rules-body"><div class="empty">No email formats yet — any valid address will be accepted.</div></div>
@@ -341,7 +375,7 @@ Maria Santos,Mark Villanueva,</pre>
   </main>
 </div>
 
-<script src="/socket.io/socket.io.js"></script>
+<script src="/vendor/socket.io.min.js"></script>
 <script src="/js/common.js"></script>
 <script src="/js/admin.js"></script>
 </body>

@@ -116,6 +116,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_votes_student_runner ON votes(student_id, r
 CREATE INDEX IF NOT EXISTS ix_votes_position ON votes(position_id);
 CREATE INDEX IF NOT EXISTS ix_votes_student  ON votes(student_id);
 
+-- An abstention is a DECISION, not a missing row. Recording it explicitly is what
+-- lets the position's bit still be set in voted_mask: a voter who abstains has
+-- finished that race and cannot come back to vote in it later.
+CREATE TABLE IF NOT EXISTS abstentions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id  INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  position_id INTEGER NOT NULL REFERENCES positions(id) ON DELETE CASCADE,
+  cast_at     INTEGER NOT NULL,
+  receipt     TEXT    NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_abstentions_student_position ON abstentions(student_id, position_id);
+CREATE INDEX IF NOT EXISTS ix_abstentions_position ON abstentions(position_id);
+
 CREATE TABLE IF NOT EXISTS sessions (
   id           TEXT PRIMARY KEY,
   kind         INTEGER NOT NULL,
@@ -148,6 +161,7 @@ CREATE TABLE IF NOT EXISTS email_rules (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   label      TEXT    NOT NULL,
   tokens     TEXT    NOT NULL DEFAULT '[]',
+  notation   TEXT    NOT NULL DEFAULT '',
   pattern    TEXT    NOT NULL,
   sample     TEXT    NOT NULL DEFAULT '',
   flags      INTEGER NOT NULL DEFAULT 1,
@@ -186,6 +200,10 @@ function migrate() {
   // re-import of the same spreadsheet maps onto the same positions and the
   // admin can see which CSV variable produced which ballot label.
   ensureColumn('positions', 'variable_name', "TEXT NOT NULL DEFAULT ''");
+
+  // v3: email rules remember the notation the admin typed
+  //     (e.g. string.decimal(6)@laoag.sti.edu.ph) so it comes back editable.
+  ensureColumn('email_rules', 'notation', "TEXT NOT NULL DEFAULT ''");
   db.exec("CREATE INDEX IF NOT EXISTS ix_positions_variable ON positions(variable_name)");
 
   const now = Date.now();

@@ -59,6 +59,8 @@ function collect(options = {}) {
       ['Students who have not voted', turnout.notVoted],
       ['Turnout %', turnout.percent],
       ['Total votes cast', turnout.totalVotes],
+      ['Abstentions recorded', turnout.totalAbstentions],
+      ['Abstaining allowed', db.getSetting('allow_abstain', '0') === '1' ? 'YES' : 'NO'],
       ['Positions', db.get('SELECT COUNT(*) AS n FROM positions').n],
       ['Candidates', db.get('SELECT COUNT(*) AS n FROM runners').n],
       ['Vote chain intact', chain.intact ? 'YES' : `NO (${chain.broken.length} broken)`],
@@ -91,7 +93,7 @@ function collect(options = {}) {
   const positionRows = db.all('SELECT * FROM positions ORDER BY sort_order, id');
   const positions = {
     name: 'Positions',
-    columns: ['ID', 'Title', 'Description', 'Bit Index', 'Bit Value', 'Seats', 'Candidates', 'Votes Cast', 'Order', 'Status'],
+    columns: ['ID', 'Title', 'Description', 'Bit Index', 'Bit Value', 'Seats', 'Candidates', 'Votes Cast', 'Abstentions', 'Order', 'Status'],
     rows: positionRows.map((row) => [
       row.id,
       row.title,
@@ -101,6 +103,7 @@ function collect(options = {}) {
       row.max_choices,
       db.get('SELECT COUNT(*) AS n FROM runners WHERE position_id = ?', row.id).n,
       db.get('SELECT COUNT(*) AS n FROM votes WHERE position_id = ?', row.id).n,
+      db.get('SELECT COUNT(*) AS n FROM abstentions WHERE position_id = ?', row.id).n,
       row.sort_order,
       row.flags & 1 ? 'ACTIVE' : 'HIDDEN',
     ]),
@@ -143,6 +146,10 @@ function collect(options = {}) {
         runner.isWinner ? 'WINNER' : '',
       ]);
     }
+    // Abstentions are reported alongside the candidates, never folded into them.
+    if (result.abstentions) {
+      resultRows.push([result.title, '(abstained)', '', '', '', result.abstentions, 0, 'ABSTAIN']);
+    }
   }
   const resultsTable = {
     name: 'Results',
@@ -178,6 +185,27 @@ function collect(options = {}) {
      JOIN runners  r ON r.id = v.runner_id
      ORDER BY v.id`
   );
+  const abstentionRows = db.all(
+    `SELECT a.id, a.student_id, a.cast_at, a.receipt, s.student_no, s.full_name AS voter, p.title AS position
+     FROM abstentions a
+     JOIN students s ON s.id = a.student_id
+     JOIN positions p ON p.id = a.position_id
+     ORDER BY a.id`
+  );
+  for (const row of abstentionRows) {
+    voteRows.push({
+      id: 'A' + row.id,
+      student_id: row.student_id,
+      cast_at: row.cast_at,
+      receipt: row.receipt,
+      hash: '',
+      student_no: row.student_no,
+      voter: row.voter,
+      position: row.position,
+      candidate: '(abstained)',
+    });
+  }
+
   const voteLog = {
     name: 'Vote Log',
     columns: includeIdentity
@@ -185,8 +213,8 @@ function collect(options = {}) {
       : ['Vote ID', 'Ballot Code', 'Position', 'Candidate', 'Cast At', 'Receipt', 'Chain Hash'],
     rows: voteRows.map((row) =>
       includeIdentity
-        ? [row.id, row.student_no, row.voter, row.position, row.candidate, iso(row.cast_at), row.receipt, row.hash.slice(0, 16)]
-        : [row.id, ballotCode(row.student_id), row.position, row.candidate, iso(row.cast_at), row.receipt, row.hash.slice(0, 16)]
+        ? [row.id, row.student_no, row.voter, row.position, row.candidate, iso(row.cast_at), row.receipt, (row.hash || '').slice(0, 16)]
+        : [row.id, ballotCode(row.student_id), row.position, row.candidate, iso(row.cast_at), row.receipt, (row.hash || '').slice(0, 16)]
     ),
     note: includeIdentity
       ? 'Voter identities included at the administrator’s request.'
@@ -243,7 +271,7 @@ function sqlLiteral(value) {
 
 /** Full portable dump: schema + data, restorable with `sqlite3 new.db < dump.sql`. */
 function toSql(data) {
-  const tables = ['settings', 'students', 'positions', 'runners', 'votes', 'email_rules', 'audit'];
+  const tables = ['settings', 'students', 'positions', 'runners', 'votes', 'abstentions', 'email_rules', 'audit'];
   const out = [
     '-- ' + data.meta.title + ' — SQL export',
     '-- Generated ' + iso(data.meta.exportedAt),
@@ -363,6 +391,9 @@ async function toXlsx(data, { withCharts = true } = {}) {
       for (const runner of result.runners) {
         chartData.addRow([{ v: runner.fullName, s: STYLE.BODY }, { v: runner.votes, s: STYLE.BODY }]);
       }
+      if (result.abstentions) {
+        chartData.addRow([{ v: '(abstained)', s: STYLE.BODY }, { v: result.abstentions, s: STYLE.BODY }]);
+      }
       const to = chartData.rowCount;
       const highlight = result.runners.map((runner, i) => (runner.isWinner ? i : -1)).filter((i) => i >= 0);
 
@@ -372,8 +403,15 @@ async function toXlsx(data, { withCharts = true } = {}) {
         title: `${result.title} — ${result.totalVotes} vote(s)`,
         horizontal: result.runners.length > 6,
         highlight,
-        categories: { sheet: 'Chart Data', col: 0, from, to, values: result.runners.map((r) => r.fullName) },
-        values: { sheet: 'Chart Data', col: 1, from, to, values: result.runners.map((r) => r.votes), name: 'Votes' },
+        categories: {
+          sheet: 'Chart Data', col: 0, from, to,
+          values: result.runners.map((r) => r.fullName).concat(result.abstentions ? ['(abstained)'] : []),
+        },
+        values: {
+          sheet: 'Chart Data', col: 1, from, to,
+          values: result.runners.map((r) => r.votes).concat(result.abstentions ? [result.abstentions] : []),
+          name: 'Votes',
+        },
         anchor: { col: 0, row: anchorRow, width: 9, height: 18 },
       });
       anchorRow += 19;

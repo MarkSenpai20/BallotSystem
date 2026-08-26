@@ -69,9 +69,22 @@ function rosterSnapshot() {
   });
 }
 
-function pushRoster() {
-  if (!io) return;
-  io.to('admins').emit('roster', { roster: rosterSnapshot(), turnout: ballot.turnout(), admins: adminCount });
+let lastRosterKey = '';
+
+/**
+ * Push the roster only when it has actually changed.
+ *
+ * This used to re-send every voter's row on a timer whether or not anything had
+ * moved. With a full hall that is the single chattiest thing in the system, and
+ * on a phone-tethered admin link it was pure waste.
+ */
+function pushRoster({ force = false } = {}) {
+  if (!io || adminCount === 0) return;
+  const payload = { roster: rosterSnapshot(), turnout: ballot.turnout(), admins: adminCount };
+  const key = JSON.stringify(payload);
+  if (!force && key === lastRosterKey) return;
+  lastRosterKey = key;
+  io.to('admins').emit('roster', payload);
 }
 
 function pushState() {
@@ -120,9 +133,26 @@ function pushBallotChanged() {
 
 function attach(server) {
   io = new Server(server, {
-    // Long enough that a phone locking the screen is a blip, not a logout.
-    pingTimeout: 25000,
-    pingInterval: 10000,
+    // The client file is served from our own precompressed cache instead —
+    // Socket.IO's built-in server would hand out the 156 KB dev build, plain.
+    serveClient: false,
+
+    // Long enough that a phone locking the screen is a blip, not a logout, and
+    // sparse enough that 200 idle phones are not a constant trickle of traffic.
+    pingTimeout: 30000,
+    pingInterval: 25000,
+
+    // Compress anything above a packet's worth. Live results and roster updates
+    // are repetitive JSON, so this is a large win on a weak link.
+    perMessageDeflate: { threshold: 512 },
+    httpCompression: { threshold: 512 },
+
+    // Skip the long-polling handshake where WebSocket is available: on a slow
+    // link the upgrade dance costs several round trips before anything renders.
+    transports: ['websocket', 'polling'],
+    allowUpgrades: true,
+
+    // Reconnecting after a brief drop resumes the session instead of re-syncing.
     connectionStateRecovery: { maxDisconnectionDuration: 2 * 60 * 1000, skipMiddlewares: false },
   });
 
@@ -152,7 +182,9 @@ function attach(server) {
       socket.emit('state', ballot.stateInfo());
       socket.emit('roster', { roster: rosterSnapshot(), turnout: ballot.turnout(), admins: adminCount });
       socket.emit('results', { results: ballot.results(), turnout: ballot.turnout() });
-      pushRoster();
+      // A newly connected console must get the full picture even if the
+      // snapshot has not changed since the last push.
+      pushRoster({ force: true });
     }
 
     if (socket.data.studentId) {
@@ -200,10 +232,10 @@ function attach(server) {
     });
   });
 
-  // Re-broadcast so "Away" appears without waiting for the next event.
-  setInterval(() => {
-    if (adminCount > 0) pushRoster();
-  }, 10000).unref();
+  // "Away" has to appear without a triggering event, but pushRoster() now sends
+  // nothing unless the snapshot actually differs — so this tick costs nothing
+  // while the room is idle.
+  setInterval(() => pushRoster(), 15000).unref();
 
   return io;
 }
